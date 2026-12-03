@@ -1,0 +1,13 @@
+[package]
+name = "fixture_missing_service"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+weld = { package = "weld-core", path = "{WELD_ROOT}/crates/weld" }
+
+[build-dependencies]
+weld-build = { path = "{WELD_ROOT}/crates/weld-build" }

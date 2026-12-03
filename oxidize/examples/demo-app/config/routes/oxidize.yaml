@@ -1,0 +1,3 @@
+oxidize:
+    resource: .
+    type: oxidize

@@ -1,0 +1,8 @@
+{
+    "body": "{\"id\":\"f-2\"}",
+    "headers": {
+        "type": "App\\Message\\Interop\\FailingTask",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\ErrorDetailsStamp": "[{\"exceptionClass\":\"Symfony\\\\Component\\\\Messenger\\\\Exception\\\\RecoverableMessageHandlingException\",\"exceptionCode\":7,\"exceptionMessage\":\"try again\",\"flattenException\":null}]",
+        "Content-Type": "application/json"
+    }
+}

@@ -1,0 +1,10 @@
+{
+    "body": "{\"id\":\"f-1\"}",
+    "headers": {
+        "type": "App\\Message\\Interop\\FailingTask",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\RedeliveryStamp": "[{\"retryCount\":0,\"redeliveredAt\":\"2026-12-03T10:20:30+00:00\"}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\ErrorDetailsStamp": "[{\"exceptionClass\":\"RuntimeException\",\"exceptionCode\":42,\"exceptionMessage\":\"handler exploded\",\"flattenException\":{\"message\":\"handler exploded\",\"code\":42,\"headers\":[],\"class\":\"RuntimeException\",\"file\":\"\\/app\\/generate.php\",\"line\":42,\"previous\":{\"message\":\"root cause\",\"code\":0,\"headers\":[],\"class\":\"LogicException\",\"file\":\"\\/app\\/generate.php\",\"line\":42,\"previous\":null,\"status\":500,\"status_text\":\"Internal Server Error\",\"trace\":[{\"namespace\":\"\",\"short_class\":\"\",\"class\":\"\",\"type\":\"\",\"function\":\"\",\"file\":\"\\/app\\/generate.php\",\"line\":42}],\"trace_as_string\":\"#0 \\/app\\/generate.php(64): failure()\\n#1 {main}\"},\"status\":500,\"status_text\":\"Internal Server Error\",\"trace\":[{\"namespace\":\"\",\"short_class\":\"\",\"class\":\"\",\"type\":\"\",\"function\":\"\",\"file\":\"\\/app\\/generate.php\",\"line\":42}],\"trace_as_string\":\"#0 \\/app\\/generate.php(64): failure()\\n#1 {main}\"}}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\SentToFailureTransportStamp": "[{\"originalReceiverName\":\"interop_rust\"}]",
+        "Content-Type": "application/json"
+    }
+}

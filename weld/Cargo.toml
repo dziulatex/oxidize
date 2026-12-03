@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/weld",
+    "crates/weld-macros",
+    "crates/weld-build",
+    "crates/weld-cli",
+    "crates/weld-messenger",
+    "crates/weld-messenger-macros",
+    "crates/weld-messenger-bundle",
+    "crates/weld-orm",
+    "crates/weld-orm-macros",
+    "crates/weld-orm-bundle",
+    "examples/orm-demo",
+    "examples/blog",
+    "examples/messenger-interop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+syn = { version = "2", features = ["full", "extra-traits"] }
+quote = "1"
+proc-macro2 = "1"
+proptest = "1"

@@ -1,0 +1,10 @@
+[package]
+name = "weld-messenger-bundle"
+description = "Build-time Weld bundle for weld-messenger: tags #[as_message_handler] services and wires the handlers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+weld-build = { path = "../weld-build", version = "0.1.0" }
+

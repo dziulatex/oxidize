@@ -1,0 +1,21 @@
+[package]
+name = "oxidize-core"
+description = "Write Symfony controllers, message handlers and listeners in Rust (transport-agnostic API)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# Package oxidize-core (the name `oxidize` is taken on crates.io); code keeps `use oxidize::`.
+name = "oxidize"
+
+[dependencies]
+oxidize-macros = { path = "../oxidize-macros" }
+serde.workspace = true
+serde_json.workspace = true
+inventory.workspace = true
+libc = "0.2"
+erased-serde = "0.4"
+
+[dev-dependencies]
+proptest = "1"

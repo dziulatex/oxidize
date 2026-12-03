@@ -1,0 +1,18 @@
+security:
+    role_hierarchy:
+        ROLE_ADMIN: ROLE_USER
+    password_hashers:
+        Symfony\Component\Security\Core\User\InMemoryUser: plaintext
+    providers:
+        users:
+            memory:
+                users:
+                    admin: { password: 'admin', roles: ['ROLE_ADMIN'] }
+                    user: { password: 'user', roles: ['ROLE_USER'] }
+    firewalls:
+        dev:
+            pattern: ^/(_profiler|_wdt)
+            security: false
+        main:
+            stateless: true
+            http_basic: ~

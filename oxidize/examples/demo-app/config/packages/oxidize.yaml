@@ -1,0 +1,9 @@
+oxidize:
+    # Mode B: lets the native Rust server call PHP services (empty = disabled).
+    service_endpoint_secret: '%env(OXIDIZE_SERVICE_SECRET)%'
+    # Mode A fast path: Rust routes answered before Symfony boots (names or globs),
+    # in addition to #[route(.., fast)].
+    fast_routes: ['rust_stats*']
+    # Per-endpoint switch: this Symfony route is served by a Rust handler.
+    replace:
+        legacy_greet: rust_greet

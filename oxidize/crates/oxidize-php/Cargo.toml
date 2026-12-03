@@ -1,0 +1,13 @@
+[package]
+name = "oxidize-php"
+description = "ext-php-rs glue that exposes oxidize handlers to a Symfony app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+oxidize = { package = "oxidize-core", path = "../oxidize" }
+ext-php-rs = "0.16"
+serde_json.workspace = true
+serde.workspace = true
+erased-serde = "0.4"

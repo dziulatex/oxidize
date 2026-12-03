@@ -1,0 +1,13 @@
+[package]
+name = "weld-cli"
+description = "The `weld` command: debug:container, debug:autowiring and lint for Weld containers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "weld"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"

@@ -1,0 +1,32 @@
+[package]
+name = "oxidize-demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+oxidize = { package = "oxidize-core", path = "../../../crates/oxidize" }
+oxidize-php = { path = "../../../crates/oxidize-php" }
+oxidize-server = { path = "../../../crates/oxidize-server" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+weld = { package = "weld-core", path = "../../../../weld/crates/weld" }
+ext-php-rs = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1"
+rust_xlsxwriter = "0.89"
+# oxidize/bench/realistic.sh (src/bench.rs)
+redis = { version = "0.32", default-features = false }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros"] }
+
+[features]
+# Mode B with PHP embedded in the server process (needs libphp8.4-embed).
+embed = ["oxidize-server/embed"]
+
+[build-dependencies]
+weld-build = { path = "../../../../weld/crates/weld-build" }
+
+[workspace]

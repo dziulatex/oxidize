@@ -1,0 +1,8 @@
+{
+    "body": "{\"orderId\":\"o-42\",\"amountCents\":4250,\"items\":[\"book\",\"pen \\/ ink\",\"za\\u017c\\u00f3\\u0142\\u0107\"],\"note\":\"gift \\\"wrap\\\"\"}",
+    "headers": {
+        "type": "App\\Message\\Interop\\OrderPlaced",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\BusNameStamp": "[{\"busName\":\"messenger.bus.default\"}]",
+        "Content-Type": "application/json"
+    }
+}

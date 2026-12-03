@@ -1,0 +1,9 @@
+[package]
+name = "weld-orm-bundle"
+description = "Build-time Weld bundle registering weld-orm's Database and EntityManager services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+weld-build = { path = "../weld-build" }

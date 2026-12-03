@@ -1,0 +1,28 @@
+[package]
+name = "weld-orm"
+description = "A Doctrine-compatible data-mapper ORM for Rust (unit of work, identity map, repositories)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "weld-orm"
+path = "src/bin/weld-orm.rs"
+
+[dependencies]
+weld-orm-macros = { path = "../weld-orm-macros" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "sqlite", "rust_decimal", "chrono", "uuid", "json", "macros"] }
+sea-query = { version = "0.32", default-features = false, features = ["backend-postgres", "backend-sqlite", "with-chrono", "with-rust_decimal", "with-json", "with-uuid", "derive", "thread-safe"] }
+rust_decimal = { version = "1", features = ["serde-str"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+parking_lot = "0.12"
+inventory = "0.3"
+tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }
+futures-util = "0.3"
+
+[dev-dependencies]
+proptest = { workspace = true }
+tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros"] }

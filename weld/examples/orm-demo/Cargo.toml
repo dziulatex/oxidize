@@ -1,0 +1,17 @@
+[package]
+name = "orm-demo"
+description = "weld-orm on the Symfony demo app's Doctrine tables: generated entities, Weld bundle, interop E2E"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+weld = { package = "weld-core", path = "../../crates/weld" }
+weld-orm = { path = "../../crates/weld-orm" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+serde_json = "1"
+
+[build-dependencies]
+weld-build = { path = "../../crates/weld-build" }
+weld-orm-bundle = { path = "../../crates/weld-orm-bundle" }

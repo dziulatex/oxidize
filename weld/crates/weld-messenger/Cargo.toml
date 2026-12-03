@@ -1,0 +1,32 @@
+[package]
+name = "weld-messenger"
+description = "Symfony Messenger for Rust, wire-compatible with PHP: same queues, same envelope format."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+weld-messenger-macros = { path = "../weld-messenger-macros", version = "0.1.0" }
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+indexmap = { version = "2", features = ["serde"] }
+inventory = "0.3"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "signal"] }
+tracing = "0.1"
+url = "2"
+redis = { version = "1", optional = true, default-features = false, features = ["tokio-comp"] }
+sqlx = { version = "0.8", optional = true, default-features = false, features = ["runtime-tokio", "sqlite", "postgres", "chrono"] }
+
+[features]
+default = ["doctrine", "redis"]
+# `doctrine://` transport: the `messenger_messages` table on SQLite and PostgreSQL (sqlx).
+doctrine = ["dep:sqlx"]
+# `redis://` transport: Symfony's Redis streams layout.
+redis = ["dep:redis"]
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }

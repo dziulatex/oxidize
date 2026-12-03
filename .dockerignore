@@ -1,0 +1,10 @@
+# Build context is the repo root (the demo depends on weld/ and oxidize/bundle).
+.git
+**/target
+**/target-*
+**/target-docker
+**/.cargo-docker
+**/vendor
+**/var
+**/node_modules
+**/.phpunit.cache

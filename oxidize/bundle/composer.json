@@ -1,0 +1,44 @@
+{
+    "name": "oxidize/oxidize-bundle",
+    "description": "Write Symfony controllers, Messenger handlers and listeners in Rust, inside your existing app.",
+    "type": "symfony-bundle",
+    "license": [
+        "MIT",
+        "Apache-2.0"
+    ],
+    "require": {
+        "php": ">=8.2",
+        "symfony/framework-bundle": "^7.4 || ^8.0",
+        "symfony/routing": "^7.4 || ^8.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5",
+        "symfony/security-core": "^7.4 || ^8.0",
+        "symfony/serializer": "^7.4",
+        "symfony/security-bundle": "^7.4",
+        "symfony/property-access": "^7.4",
+        "twig/twig": "^3.0",
+        "symfony/validator": "^7.4",
+        "symfony/console": "^7.4",
+        "doctrine/dbal": "^4.0",
+        "symfony/cache": "^7.4",
+        "symfony/twig-bridge": "^7.4"
+    },
+    "suggest": {
+        "symfony/security-bundle": "Required for #[is_granted] on Rust routes",
+        "symfony/serializer": "Normalizes objects returned by PHP services before they reach Rust"
+    },
+    "autoload": {
+        "psr-4": {
+            "Oxidize\\Bundle\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Oxidize\\Bundle\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "allow-plugins": false
+    }
+}

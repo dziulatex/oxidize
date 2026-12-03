@@ -1,0 +1,34 @@
+framework:
+    messenger:
+        # Messages that exhaust their retries land here (transports without their own).
+        failure_transport: failed
+
+        transports:
+            # https://symfony.com/doc/current/messenger.html#transport-configuration
+            sync: 'sync://'
+            # Benchmark S3 (oxidize/bench/realistic.sh); nothing connects unless OrderPlaced is dispatched.
+            redis: '%env(MESSENGER_REDIS_DSN)%'
+
+            # weld-messenger interop (weld/crates/weld-messenger/tests/interop): shared
+            # with Rust workers, so these use the JSON serializer; PHP's default
+            # serialize() format can only be read by PHP.
+            interop_rust:
+                dsn: '%env(INTEROP_RUST_DSN)%'
+                serializer: messenger.transport.symfony_serializer
+            interop_php:
+                dsn: '%env(INTEROP_PHP_DSN)%'
+                serializer: messenger.transport.symfony_serializer
+                retry_strategy:
+                    max_retries: 2
+                    delay: 200
+                    multiplier: 2
+                    jitter: 0
+            failed:
+                dsn: '%env(INTEROP_FAILED_DSN)%'
+                serializer: messenger.transport.symfony_serializer
+
+        routing:
+            'App\Message\OrderPlaced': redis
+            'App\Message\Interop\OrderPlaced': interop_rust
+            'App\Message\Interop\FailingTask': interop_rust
+            'App\Message\Interop\InvoiceRequested': interop_php

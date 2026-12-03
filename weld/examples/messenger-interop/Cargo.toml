@@ -1,0 +1,21 @@
+[package]
+name = "messenger-interop"
+description = "weld-messenger example: a Rust worker sharing Symfony Messenger queues with the demo app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+weld = { package = "weld-core", path = "../../crates/weld" }
+weld-messenger = { path = "../../crates/weld-messenger" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "postgres"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[build-dependencies]
+weld-build = { path = "../../crates/weld-build" }
+weld-messenger-bundle = { path = "../../crates/weld-messenger-bundle" }

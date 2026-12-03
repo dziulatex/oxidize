@@ -1,0 +1,7 @@
+{
+    "body": "{\"orderId\":\"o-43\",\"amountCents\":0,\"items\":[],\"note\":null}",
+    "headers": {
+        "type": "App\\Message\\Interop\\OrderPlaced",
+        "Content-Type": "application/json"
+    }
+}

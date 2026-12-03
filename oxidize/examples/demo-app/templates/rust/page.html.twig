@@ -1,0 +1,3 @@
+{# Rendered from Rust with ctx.render(); #[rust_fn] filters work here too. #}
+<h1>{{ title }}</h1>
+<ul>{% for item in items %}<li>{{ item|slugify }}</li>{% endfor %}</ul>

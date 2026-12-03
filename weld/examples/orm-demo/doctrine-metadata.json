@@ -1,0 +1,760 @@
+{
+    "version": 1,
+    "platform": "sqlite",
+    "entities": [
+        {
+            "class": "App\\Entity\\Customer",
+            "name": "Customer",
+            "table": "customer",
+            "repository_class": null,
+            "identifier": [
+                "id"
+            ],
+            "id_generator": "identity",
+            "sequence": null,
+            "inheritance": {
+                "type": "none",
+                "discriminator_column": null,
+                "discriminator_map": {},
+                "parent_classes": []
+            },
+            "fields": [
+                {
+                    "field": "id",
+                    "column": "id",
+                    "type": "integer",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": true,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "email",
+                    "column": "email",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 180,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "createdAt",
+                    "column": "created_at",
+                    "type": "datetime_immutable",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "address.street",
+                    "column": "address_street",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 120,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": "address"
+                },
+                {
+                    "field": "address.city",
+                    "column": "address_city",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 60,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": "address"
+                },
+                {
+                    "field": "address.zip",
+                    "column": "address_zip",
+                    "type": "string",
+                    "nullable": true,
+                    "unique": false,
+                    "length": 10,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": "address"
+                }
+            ],
+            "embedded": [
+                {
+                    "field": "address",
+                    "class": "App\\Entity\\Address",
+                    "column_prefix": "address_"
+                }
+            ],
+            "associations": [
+                {
+                    "field": "orders",
+                    "kind": "one_to_many",
+                    "target": "App\\Entity\\Order",
+                    "target_name": "Order",
+                    "owning": false,
+                    "mapped_by": "customer",
+                    "inversed_by": null,
+                    "join_columns": [],
+                    "join_table": null,
+                    "order_by": {
+                        "number": "ASC"
+                    },
+                    "cascade": [],
+                    "orphan_removal": false
+                },
+                {
+                    "field": "profile",
+                    "kind": "one_to_one",
+                    "target": "App\\Entity\\Profile",
+                    "target_name": "Profile",
+                    "owning": false,
+                    "mapped_by": "customer",
+                    "inversed_by": null,
+                    "join_columns": [],
+                    "join_table": null,
+                    "order_by": {},
+                    "cascade": [],
+                    "orphan_removal": false
+                }
+            ],
+            "indexes": [],
+            "unique_constraints": [
+                {
+                    "name": "uniq_customer_email",
+                    "columns": [
+                        "email"
+                    ]
+                }
+            ],
+            "lifecycle_callbacks": {}
+        },
+        {
+            "class": "App\\Entity\\Order",
+            "name": "Order",
+            "table": "orders",
+            "repository_class": "App\\Repository\\OrderRepository",
+            "identifier": [
+                "id"
+            ],
+            "id_generator": "identity",
+            "sequence": null,
+            "inheritance": {
+                "type": "none",
+                "discriminator_column": null,
+                "discriminator_map": {},
+                "parent_classes": []
+            },
+            "fields": [
+                {
+                    "field": "id",
+                    "column": "id",
+                    "type": "integer",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": true,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "number",
+                    "column": "number",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 32,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "status",
+                    "column": "status",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 16,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": "App\\Enum\\OrderStatus",
+                    "declared_field": null
+                },
+                {
+                    "field": "priority",
+                    "column": "priority",
+                    "type": "integer",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": "App\\Enum\\Priority",
+                    "declared_field": null
+                },
+                {
+                    "field": "total",
+                    "column": "total",
+                    "type": "decimal",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": 10,
+                    "scale": 2,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "placedAt",
+                    "column": "placed_at",
+                    "type": "datetimetz_immutable",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "meta",
+                    "column": "meta",
+                    "type": "json",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "labels",
+                    "column": "labels",
+                    "type": "simple_array",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "note",
+                    "column": "note",
+                    "type": "text",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "updatedAt",
+                    "column": "updated_at",
+                    "type": "datetime_immutable",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                }
+            ],
+            "embedded": [],
+            "associations": [
+                {
+                    "field": "customer",
+                    "kind": "many_to_one",
+                    "target": "App\\Entity\\Customer",
+                    "target_name": "Customer",
+                    "owning": true,
+                    "mapped_by": null,
+                    "inversed_by": "orders",
+                    "join_columns": [
+                        {
+                            "name": "customer_id",
+                            "referenced_column": "id",
+                            "nullable": false,
+                            "unique": false,
+                            "on_delete": null
+                        }
+                    ],
+                    "join_table": null,
+                    "order_by": {},
+                    "cascade": [],
+                    "orphan_removal": false
+                },
+                {
+                    "field": "items",
+                    "kind": "one_to_many",
+                    "target": "App\\Entity\\OrderItem",
+                    "target_name": "OrderItem",
+                    "owning": false,
+                    "mapped_by": "order",
+                    "inversed_by": null,
+                    "join_columns": [],
+                    "join_table": null,
+                    "order_by": {},
+                    "cascade": [],
+                    "orphan_removal": false
+                },
+                {
+                    "field": "tags",
+                    "kind": "many_to_many",
+                    "target": "App\\Entity\\Tag",
+                    "target_name": "Tag",
+                    "owning": true,
+                    "mapped_by": null,
+                    "inversed_by": "orders",
+                    "join_columns": [],
+                    "join_table": {
+                        "name": "order_tag",
+                        "join_columns": [
+                            {
+                                "name": "order_id",
+                                "referenced_column": "id",
+                                "nullable": false,
+                                "unique": false,
+                                "on_delete": "CASCADE"
+                            }
+                        ],
+                        "inverse_join_columns": [
+                            {
+                                "name": "tag_id",
+                                "referenced_column": "id",
+                                "nullable": false,
+                                "unique": false,
+                                "on_delete": "CASCADE"
+                            }
+                        ]
+                    },
+                    "order_by": {},
+                    "cascade": [],
+                    "orphan_removal": false
+                }
+            ],
+            "indexes": [
+                {
+                    "name": "idx_orders_status",
+                    "columns": [
+                        "status"
+                    ]
+                }
+            ],
+            "unique_constraints": [],
+            "lifecycle_callbacks": {
+                "preUpdate": [
+                    "touch"
+                ]
+            }
+        },
+        {
+            "class": "App\\Entity\\OrderItem",
+            "name": "OrderItem",
+            "table": "order_item",
+            "repository_class": null,
+            "identifier": [
+                "id"
+            ],
+            "id_generator": "identity",
+            "sequence": null,
+            "inheritance": {
+                "type": "none",
+                "discriminator_column": null,
+                "discriminator_map": {},
+                "parent_classes": []
+            },
+            "fields": [
+                {
+                    "field": "id",
+                    "column": "id",
+                    "type": "integer",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": true,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "product",
+                    "column": "product",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 100,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "quantity",
+                    "column": "quantity",
+                    "type": "smallint",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "discount",
+                    "column": "discount",
+                    "type": "float",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "stockRef",
+                    "column": "stock_ref",
+                    "type": "bigint",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "gift",
+                    "column": "gift",
+                    "type": "boolean",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                }
+            ],
+            "embedded": [],
+            "associations": [
+                {
+                    "field": "order",
+                    "kind": "many_to_one",
+                    "target": "App\\Entity\\Order",
+                    "target_name": "Order",
+                    "owning": true,
+                    "mapped_by": null,
+                    "inversed_by": "items",
+                    "join_columns": [
+                        {
+                            "name": "order_id",
+                            "referenced_column": "id",
+                            "nullable": false,
+                            "unique": false,
+                            "on_delete": null
+                        }
+                    ],
+                    "join_table": null,
+                    "order_by": {},
+                    "cascade": [],
+                    "orphan_removal": false
+                }
+            ],
+            "indexes": [],
+            "unique_constraints": [],
+            "lifecycle_callbacks": {}
+        },
+        {
+            "class": "App\\Entity\\Profile",
+            "name": "Profile",
+            "table": "profile",
+            "repository_class": null,
+            "identifier": [
+                "id"
+            ],
+            "id_generator": "identity",
+            "sequence": null,
+            "inheritance": {
+                "type": "none",
+                "discriminator_column": null,
+                "discriminator_map": {},
+                "parent_classes": []
+            },
+            "fields": [
+                {
+                    "field": "id",
+                    "column": "id",
+                    "type": "integer",
+                    "nullable": false,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": true,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "birthday",
+                    "column": "birthday",
+                    "type": "date_immutable",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "externalId",
+                    "column": "external_id",
+                    "type": "guid",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "opensAt",
+                    "column": "opens_at",
+                    "type": "time_immutable",
+                    "nullable": true,
+                    "unique": false,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                }
+            ],
+            "embedded": [],
+            "associations": [
+                {
+                    "field": "customer",
+                    "kind": "one_to_one",
+                    "target": "App\\Entity\\Customer",
+                    "target_name": "Customer",
+                    "owning": true,
+                    "mapped_by": null,
+                    "inversed_by": "profile",
+                    "join_columns": [
+                        {
+                            "name": "customer_id",
+                            "referenced_column": "id",
+                            "nullable": false,
+                            "unique": true,
+                            "on_delete": null
+                        }
+                    ],
+                    "join_table": null,
+                    "order_by": {},
+                    "cascade": [],
+                    "orphan_removal": false
+                }
+            ],
+            "indexes": [],
+            "unique_constraints": [],
+            "lifecycle_callbacks": {}
+        },
+        {
+            "class": "App\\Entity\\Tag",
+            "name": "Tag",
+            "table": "tag",
+            "repository_class": null,
+            "identifier": [
+                "id"
+            ],
+            "id_generator": "uuid",
+            "sequence": null,
+            "inheritance": {
+                "type": "none",
+                "discriminator_column": null,
+                "discriminator_map": {},
+                "parent_classes": []
+            },
+            "fields": [
+                {
+                    "field": "id",
+                    "column": "id",
+                    "type": "uuid",
+                    "nullable": false,
+                    "unique": true,
+                    "length": null,
+                    "precision": null,
+                    "scale": null,
+                    "id": true,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "name",
+                    "column": "name",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 40,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                }
+            ],
+            "embedded": [],
+            "associations": [
+                {
+                    "field": "orders",
+                    "kind": "many_to_many",
+                    "target": "App\\Entity\\Order",
+                    "target_name": "Order",
+                    "owning": false,
+                    "mapped_by": "tags",
+                    "inversed_by": null,
+                    "join_columns": [],
+                    "join_table": null,
+                    "order_by": {},
+                    "cascade": [],
+                    "orphan_removal": false
+                }
+            ],
+            "indexes": [],
+            "unique_constraints": [],
+            "lifecycle_callbacks": {}
+        }
+    ],
+    "embeddables": [
+        {
+            "class": "App\\Entity\\Address",
+            "name": "Address",
+            "fields": [
+                {
+                    "field": "street",
+                    "column": "street",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 120,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "city",
+                    "column": "city",
+                    "type": "string",
+                    "nullable": false,
+                    "unique": false,
+                    "length": 60,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                },
+                {
+                    "field": "zip",
+                    "column": "zip",
+                    "type": "string",
+                    "nullable": true,
+                    "unique": false,
+                    "length": 10,
+                    "precision": null,
+                    "scale": null,
+                    "id": false,
+                    "enum_type": null,
+                    "declared_field": null
+                }
+            ]
+        }
+    ],
+    "enums": [
+        {
+            "class": "App\\Enum\\OrderStatus",
+            "name": "OrderStatus",
+            "backing": "string",
+            "cases": [
+                {
+                    "name": "New",
+                    "value": "new"
+                },
+                {
+                    "name": "Paid",
+                    "value": "paid"
+                },
+                {
+                    "name": "Shipped",
+                    "value": "shipped"
+                }
+            ]
+        },
+        {
+            "class": "App\\Enum\\Priority",
+            "name": "Priority",
+            "backing": "int",
+            "cases": [
+                {
+                    "name": "Low",
+                    "value": 1
+                },
+                {
+                    "name": "High",
+                    "value": 5
+                }
+            ]
+        }
+    ]
+}

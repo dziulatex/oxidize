@@ -1,0 +1,15 @@
+# Runtime compatibility tests (oxidize/tests/). Merged with messenger.yaml.
+# Nothing connects to Redis unless a RuntimeJob is dispatched or consumed.
+framework:
+    messenger:
+        transports:
+            jobs:
+                dsn: '%env(RUNTIMES_JOBS_DSN)%'
+                failure_transport: jobs_failed
+                retry_strategy:
+                    max_retries: 3
+                    delay: 50
+                    multiplier: 1
+            jobs_failed: '%env(RUNTIMES_FAILED_DSN)%'
+        routing:
+            'App\Message\RuntimeJob': jobs

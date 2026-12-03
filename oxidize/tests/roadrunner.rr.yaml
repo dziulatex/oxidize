@@ -1,0 +1,19 @@
+# RoadRunner config for tests/roadrunner_e2e.sh: rr (Go) in front, PHP CLI workers
+# behind it running the demo app through runtime/roadrunner-symfony-nyholm.
+# Workers are started by rr with exec (not forked from one PHP parent).
+version: "3"
+server:
+  command: "php -d extension=${OXIDIZE_EXT} public/index.php"
+  env:
+    - APP_RUNTIME: Runtime\RoadRunnerSymfonyNyholm\Runtime
+http:
+  address: 0.0.0.0:8080
+  pool:
+    num_workers: ${RR_WORKERS}
+    max_jobs: ${RR_MAX_JOBS}
+    supervisor:
+      max_worker_memory: 256
+logs:
+  mode: production
+  level: warn
+  output: stderr

@@ -1,0 +1,14 @@
+{
+    "body": "{\"orderId\":\"o-42\",\"amountCents\":4250,\"items\":[\"book\",\"pen \\/ ink\",\"za\\u017c\\u00f3\\u0142\\u0107\"],\"note\":\"gift \\\"wrap\\\"\"}",
+    "headers": {
+        "type": "App\\Message\\Interop\\OrderPlaced",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\BusNameStamp": "[{\"busName\":\"messenger.bus.default\"}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\DelayStamp": "[{\"delay\":1500}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\TransportNamesStamp": "[{\"transportNames\":[\"interop_rust\",\"audit\"]}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\RedeliveryStamp": "[{\"retryCount\":1,\"redeliveredAt\":\"2026-12-03T10:20:30+00:00\"},{\"retryCount\":2,\"redeliveredAt\":\"2026-12-03T10:20:31+00:00\"}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\SentToFailureTransportStamp": "[{\"originalReceiverName\":\"interop_rust\"}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\TransportMessageIdStamp": "[{\"id\":\"17\"}]",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\HandledStamp": "[{\"result\":null,\"handlerName\":\"App\\\\MessageHandler\\\\Audit::__invoke\"}]",
+        "Content-Type": "application/json"
+    }
+}

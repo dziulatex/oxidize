@@ -1,0 +1,8 @@
+{
+    "body": "{\"orderId\":\"o-42\",\"totalCents\":4250,\"currency\":\"EUR\"}",
+    "headers": {
+        "type": "App\\Message\\Interop\\InvoiceRequested",
+        "X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\BusNameStamp": "[{\"busName\":\"messenger.bus.default\"}]",
+        "Content-Type": "application/json"
+    }
+}
