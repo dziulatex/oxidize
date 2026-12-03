@@ -80,7 +80,7 @@ impl CompilerPass for ResolveTaggedArgumentsPass {
         for def in c.definitions.values() {
             for (i, (method, arg)) in def.all_args().into_iter().enumerate() {
                 let result = match &arg.kind {
-                    ArgKind::TaggedIterator { tag, elem } => {
+                    ArgKind::TaggedIterator { tag, elem, lazy } => {
                         tag_name(c, tag.as_deref(), elem, "autowire_iterator").map(|name| {
                             ArgKind::ServiceList {
                                 elem: elem.clone(),
@@ -88,6 +88,7 @@ impl CompilerPass for ResolveTaggedArgumentsPass {
                                     .into_iter()
                                     .map(|(d, _)| d.id.clone())
                                     .collect(),
+                                lazy: *lazy,
                             }
                         })
                     }

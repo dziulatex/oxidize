@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Mode B end-to-end: the native Rust server in front, PHP behind it, in one container.
 #   PHP_MODE=fpm (default): php-fpm with the Oxidize extension; needs `make oxidize-ext oxidize-server`.
+#     Native routes run in request scopes over FastCGI (at most $SCOPES at once,
+#     open timeout 1 s, cut after 3 s); the per-call fallback is checked too.
 #   PHP_MODE=embed: PHP embedded in the server process, no php-fpm, no .so; needs `make oxidize-server-embed`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,6 +10,7 @@ ROOT="$PWD"
 NAME=oxidize-mode-b
 SECRET=mode-b-test-secret
 PHP_MODE=${PHP_MODE:-fpm}
+SCOPES=3
 ENV=(-e APP_ENV=prod -e APP_DEBUG=0 -e APP_SECRET=t -e OXIDIZE_SERVICE_SECRET="$SECRET"
      -e OXIDIZE_FRONT_CONTROLLER=/work/examples/demo-app/public/index.php -e DEMO_DB_PATH=/tmp/oxidize-demo.sqlite)
 docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -22,6 +25,7 @@ else
   docker run --rm -u "$(id -u):$(id -g)" "${ENV[@]}" -v "$ROOT:/work" oxidize-bench \
     sh -c 'cd /work/examples/demo-app && rm -rf var/cache/prod && php bin/console cache:warmup -q'
   docker run -d --name "$NAME" -p "127.0.0.1::8080" "${ENV[@]}" -e OXIDIZE_FPM=127.0.0.1:9000 \
+    -e OXIDIZE_FPM_SCOPES=$SCOPES -e OXIDIZE_SCOPE_OPEN_TIMEOUT_MS=1000 -e OXIDIZE_SCOPE_MAX_MS=3000 \
     -e FPM_UID="$(id -u)" -e FPM_GID="$(id -g)" -v "$ROOT/bench/fpm-hostuser.conf:/usr/local/etc/php-fpm.d/zzz-hostuser.conf:ro" \
     -v "$ROOT:/work" oxidize-bench sh -c 'php-fpm -D && exec /work/target-docker/release/oxidize-demo-server' >/dev/null
 fi
@@ -73,13 +77,28 @@ check "Cache: tags invalidated"      '[true,false]'                       -X POS
 check "Events: Rust dispatches"      '"R-1 flagged by Rust","audited by PHP (status review)"' -X POST "$B/rust/order/500"
 check "Events: Rust listener on PHP" '"P-1 flagged by Rust"'              -X POST "$B/php/order/250"
 check "DBAL: insert and read"        '"text":"'"$KEY"'"'                   -X POST "$B/rust/notes/$KEY"
-if [ "$PHP_MODE" = embed ]; then
-  # Embedded PHP: the whole Rust request is one Symfony request, so a DBAL
-  # transaction spans the Rust calls: commit on Ok, rollback on Err.
-  check "DBAL: transaction commits"    '"result":{"Ok":1},"rows":1'         -X POST "$B/rust/notes-tx/$KEY-ok"
-  check "DBAL: transaction rolls back" '"rows":0'                           -X POST "$B/rust/notes-tx/$KEY-no?fail=1"
-else
-  check "DBAL: no transaction in mode B" 'DBAL transactions are not available in mode B' -X POST "$B/rust/notes-tx/$KEY"
+# The whole Rust request is one Symfony request (embedded engine, or a request
+# scope over php-fpm), so a DBAL transaction spans the Rust calls: commit on
+# Ok, rollback on Err.
+check "DBAL: transaction commits"    '"result":{"Ok":1},"rows":1'         -X POST "$B/rust/notes-tx/$KEY-ok"
+check "DBAL: transaction rolls back" '"rows":0'                           -X POST "$B/rust/notes-tx/$KEY-no?fail=1"
+if [ "$PHP_MODE" = fpm ]; then
+  . tests/lib/scope_checks.sh
+  run_scope_checks 4
+  check "scope: superglobals updated"  '"server_uri":"/rust/scope/request?q=1"' -X PUT "$B/rust/scope/request?q=1"
+  check "scope: path refused outside"  'HTTP/1.1 404' -X PUT -H "x-oxidize-scope: $SECRET" -H 'content-type: application/x-oxidize-scope' "$B/_oxidize/scope"
+  # Beyond OXIDIZE_FPM_SCOPES a native request waits for the open timeout, then
+  # runs on per-call requests (each call is a fresh PHP request: counts 1, 1).
+  OUT=$(mktemp -d)
+  for i in $(seq $((SCOPES + 1))); do curl -s "$B/rust/scope/slow/2000" >"$OUT/$i" & done; wait
+  scoped=$(cat "$OUT"/* | grep -o '"counts":\[1,2\]' | wc -l)
+  fallback=$(cat "$OUT"/* | grep -o '"counts":\[1,1\]' | wc -l)
+  if [ "$scoped" = $SCOPES ] && [ "$fallback" = 1 ]; then echo "ok   $SCOPES scopes held, one more fell back to per-call requests"
+  else echo "FAIL scope limit: $scoped scoped, $fallback per-call: $(cat "$OUT"/*)"; FAIL=1; fi
+  rm -rf "$OUT"
+  # A scope is cut after OXIDIZE_SCOPE_MAX_MS: its worker is freed, later calls fail.
+  check "scope: cut at its time limit" 'OXIDIZE_SCOPE_MAX_MS'             "$B/rust/scope/slow/4000"
+  check "scope: next request is fine"  '"counts":[1,2,3,4,5]'             "$B/rust/scope/count"
 fi
 check "unknown path is Symfony 404"  'HTTP/1.1 404'                       "$B/nope"
 if curl -s -i "$B/php/hello/Ann" | grep -qi 'x-oxidize-mode'; then echo "FAIL PHP route marked native"; FAIL=1; else echo "ok   PHP route not marked native"; fi

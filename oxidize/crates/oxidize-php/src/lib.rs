@@ -7,7 +7,9 @@
 
 mod backend;
 pub mod zval_de;
+pub mod zval_ht;
 pub mod zval_json;
+pub mod zval_ser;
 
 pub use backend::PhpServices;
 #[doc(hidden)]
@@ -58,12 +60,10 @@ fn text_of(z: &Zval) -> Option<String> {
 fn string_map(z: Option<&Zval>) -> std::collections::BTreeMap<String, String> {
     let mut out = std::collections::BTreeMap::new();
     if let Some(ht) = z.and_then(|z| z.dereference().array()) {
-        for (k, v) in ht {
+        for (k, v) in zval_ht::entries(ht) {
             let key = match k {
-                ext_php_rs::types::ArrayKey::Long(i) => i.to_string(),
-                ext_php_rs::types::ArrayKey::String(s) => s,
-                ext_php_rs::types::ArrayKey::Str(s) => s.to_string(),
-                ext_php_rs::types::ArrayKey::ZendString(s) => String::from_utf8_lossy(s.as_bytes()).into_owned(),
+                zval_ht::Key::Long(i) => i.to_string(),
+                zval_ht::Key::Str(s) => String::from_utf8_lossy(s.as_bytes()).into_owned(),
             };
             if let Some(v) = text_of(v) {
                 out.insert(key, v);
@@ -251,9 +251,10 @@ impl Kernel {
     /// Calls a `#[rust_fn]`.
     pub fn call_function(name: String, args: &Zval, services: Option<&Zval>) -> PhpResult<Zval> {
         let mut args = zval_de::PhpArgs::from_array(args).map_err(exception)?;
-        let out = services_or_none(services, |b| oxidize::functions::call_function_with(&name, &mut args, b))
+        let mut out = zval_ser::ZvalSink::default();
+        services_or_none(services, |b| oxidize::functions::call_function_into(&name, &mut args, b, &mut out))
             .map_err(exception)?;
-        zval_json::json_to_zval(&out).map_err(|e| exception(e.0))
+        out.into_zval().map_err(exception)
     }
 
     /// `list<array{implements: string, rust_type: string, methods: list<string>}>`
@@ -275,9 +276,10 @@ impl Kernel {
     /// Calls a method of the Rust service implementing `implements`.
     pub fn call_service(implements: String, method: String, args: &Zval, services: Option<&Zval>) -> PhpResult<Zval> {
         let mut args = zval_de::PhpArgs::from_array(args).map_err(exception)?;
-        let out = services_or_none(services, |b| oxidize::services::call_service_with(&implements, &method, &mut args, b))
+        let mut out = zval_ser::ZvalSink::default();
+        services_or_none(services, |b| oxidize::services::call_service_into(&implements, &method, &mut args, b, &mut out))
             .map_err(exception)?;
-        zval_json::json_to_zval(&out).map_err(|e| exception(e.0))
+        out.into_zval().map_err(exception)
     }
 
     /// `list<array{name: string, message: string}>`

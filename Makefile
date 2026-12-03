@@ -78,6 +78,8 @@ embed-test:
 oxidize-test:
 	cd oxidize && $(CARGO_HOST) test -p oxidize-core -p oxidize-macros -p oxidize-server
 	$(DOCKER) cargo clippy -q -p oxidize-php -- -D warnings
+	# zval tests run PHP in-process (embed SAPI; libphp.so lives in /usr/local/lib).
+	$(DOCKER) env LIBRARY_PATH=/usr/local/lib cargo test -q -p oxidize-php
 
 oxidize-bundle-test:
 	cd oxidize/bundle && (test -d vendor || composer install -q) && vendor/bin/phpunit

@@ -210,8 +210,8 @@ impl Definition {
         out
     }
 
-    /// Ids of the services needed to build this one (after autowiring). Locator
-    /// entries are lazy and therefore not included (they cannot form a cycle).
+    /// Ids of the services needed to build this one (after autowiring). Locator and
+    /// lazy iterator entries are not included (they cannot form a cycle).
     pub fn service_refs(&self) -> Vec<&str> {
         self.all_args()
             .into_iter()
@@ -222,7 +222,9 @@ impl Definition {
                     id: Some(id),
                     ..
                 } => vec![id.as_str()],
-                ArgKind::ServiceList { ids, .. } => ids.iter().map(String::as_str).collect(),
+                ArgKind::ServiceList {
+                    ids, lazy: false, ..
+                } => ids.iter().map(String::as_str).collect(),
                 ArgKind::Expression { ast: Some(ast), .. } => {
                     let mut ids = Vec::new();
                     ast.walk(&mut |node| {
@@ -237,7 +239,7 @@ impl Definition {
             .collect()
     }
 
-    /// Ids referenced lazily (locator entries).
+    /// Ids referenced lazily (locator and lazy iterator entries, `Lazy<T>`, closures).
     pub fn lazy_refs(&self) -> Vec<&str> {
         self.all_args()
             .into_iter()
@@ -252,6 +254,9 @@ impl Definition {
                 ArgKind::ServiceMap { entries, .. } => {
                     entries.iter().map(|(_, id)| id.as_str()).collect()
                 }
+                ArgKind::ServiceList {
+                    ids, lazy: true, ..
+                } => ids.iter().map(String::as_str).collect(),
                 _ => vec![],
             })
             .collect()

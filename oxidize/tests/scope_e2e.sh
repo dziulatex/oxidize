@@ -34,17 +34,7 @@ check() { # name, expected substring, curl args...
   got=$(curl -s -i "$@" | tr -d '\r')
   if grep -qF -- "$want" <<<"$got"; then echo "ok   $name"; else echo "FAIL $name: expected '$want' in:"; echo "$got" | head -15; FAIL=1; fi
 }
-check "counter: 5 calls, 1..5"          "\"counts\":[1,2,3,4,5]"           "$B/rust/scope/count"
-check "5 calls, one PHP request"         '"same_request":true'              "$B/rust/scope/count"
-check "5 calls, no extra main request"   '"main_requests":0'                "$B/rust/scope/count"
-check "next request starts at 1 again"   "\"counts\":[1,2,3,4,5]"           "$B/rust/scope/count"
-check "transaction open across calls"    '"inside":1,"open_between_calls":true' -X POST "$B/rust/scope/tx/e2e-$$-a"
-check "rollback persisted nothing"       '"after_rollback":0'               -X POST "$B/rust/scope/tx/e2e-$$-b"
-check "guarded: 401 from Symfony"        'HTTP/1.1 401'                     "$B/rust/scope/whoami"
-check "guarded: 403 for a wrong role"    'HTTP/1.1 403'                     "$B/rust/admin" -u user:user
-check "guarded: user from the scope"     '{"user":"user","request_user":"user"' -u user:user "$B/rust/scope/whoami"
-check "guarded: authorized once"         '"checks":[true,true,true],"main_requests":0' -u user:user "$B/rust/scope/whoami"
-check "PHP fallback still works"         '{"from":"php","hello":"Ann"}'     "$B/php/hello/Ann"
+. tests/lib/scope_checks.sh
 
 # Concurrency: THREADS slow requests run side by side; one more waits, then succeeds.
 parallel() { local n=$1 i; for i in $(seq "$n"); do curl -s -o /dev/null -w '%{http_code}\n' "$B/rust/scope/slow/800" & done; wait; }
@@ -54,19 +44,7 @@ if [ "$(grep -c '^200$' "$CODES")" = $THREADS ] && [ "$ms" -lt 1500 ]; then echo
 ms=$( { t0=$(date +%s%N); parallel $((THREADS + 1)) >"$CODES"; t1=$(date +%s%N); echo $(( (t1 - t0) / 1000000 )); } )
 if [ "$(grep -c '^200$' "$CODES")" = $((THREADS + 1)) ] && [ "$ms" -ge 1550 ]; then echo "ok   scope $((THREADS + 1)) waited and succeeded (${ms} ms)"; else echo "FAIL $((THREADS + 1)) slow scopes: ${ms} ms, codes $(tr '\n' ' ' <"$CODES")"; FAIL=1; fi
 
-check "fatal error in a scope is a 500"  'HTTP/1.1 500'                     "$B/rust/scope/fatal"
-for i in $(seq $((THREADS * 2))); do
-  check "after the fatal, run $i is clean" "\"counts\":[1,2,3,4,5]"         "$B/rust/scope/count"
-done
-# No leak: an admin's session and credentials never reach an anonymous request.
-JAR=$(mktemp)
-curl -s -c "$JAR" -b "$JAR" -X POST "$B/rust/cart/add/secret" >/dev/null
-for i in $(seq $((THREADS * 2))); do
-  check "anonymous sees no cart ($i)"    '{"cart":[]}'                      "$B/php/cart"
-  check "anonymous is not the user ($i)" 'HTTP/1.1 401'                     "$B/rust/scope/whoami"
-done
-check "the session owner still has it"   '{"cart":["secret"]}'              -b "$JAR" "$B/php/cart"
-rm -f "$JAR"
+run_scope_checks $((THREADS * 2))
 
 UP=$(mktemp); head -c 5000 /dev/urandom >"$UP"
 check "multipart upload"                 '"size":5000'                      -F "title=hi" -F "doc=@$UP;type=application/x-test" "$B/php/upload"

@@ -261,6 +261,16 @@ impl ServiceBuilder<'_> {
 
     /// `Vec<Arc<dyn Trait>>` of every service tagged `tag`, by priority.
     pub fn tagged_iterator(self, name: &str, tag: &str, trait_path: &str) -> Self {
+        self.iterator(name, tag, trait_path, false)
+    }
+
+    /// `weld::ServiceIterator<dyn Trait>` of every service tagged `tag`, by priority,
+    /// each built when iteration reaches it.
+    pub fn lazy_tagged_iterator(self, name: &str, tag: &str, trait_path: &str) -> Self {
+        self.iterator(name, tag, trait_path, true)
+    }
+
+    fn iterator(self, name: &str, tag: &str, trait_path: &str, lazy: bool) -> Self {
         let path = normalize(trait_path);
         let elem = ElemType {
             text: format!("dyn ::{path}"),
@@ -271,6 +281,7 @@ impl ServiceBuilder<'_> {
             ArgKind::TaggedIterator {
                 tag: Some(tag.to_owned()),
                 elem,
+                lazy,
             },
         )
     }

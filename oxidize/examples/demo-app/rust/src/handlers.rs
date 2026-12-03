@@ -82,7 +82,7 @@ fn powered_by(ev: &mut ResponseEvent) {
     ev.response.headers.insert("x-powered-by".into(), "oxidize".into());
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Serialize)]
 pub struct Line {
     pub price: f64,
     pub qty: u32,
@@ -113,6 +113,13 @@ impl PriceCalculator {
         };
         Quote { net: round(net), vat: round(net * rate), gross: round(net * (1.0 + rate)), engine: "rust" }
     }
+}
+
+/// `n` deterministic order lines, built straight into a PHP array
+/// (`Kernel::callFunction('sample_lines', [n])`; also the result benchmark).
+#[rust_fn]
+fn sample_lines(n: u32) -> Vec<Line> {
+    (0..n).map(|i| Line { price: 1.5 + f64::from(i), qty: i % 7 + 1 }).collect()
 }
 
 /// Writes to the PHP session from Rust; PHP's `/php/cart` reads the same cart.

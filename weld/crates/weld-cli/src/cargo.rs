@@ -73,6 +73,7 @@ pub fn build_errors(stderr: &str) -> Vec<String> {
         if inside {
             if line.starts_with("note: run with `RUST_BACKTRACE")
                 || line.starts_with("warning: build failed")
+                || line.starts_with("error:")
             {
                 inside = false;
             } else if !line.is_empty() {
@@ -158,6 +159,14 @@ mod tests {
             r.starts_with("[ERROR] The container is invalid.") && r.contains("Circular reference"),
             "{r}"
         );
+    }
+
+    /// Since the build script exits instead of panicking, there is no `note:` line
+    /// after the errors; the next cargo `error:` line ends them.
+    #[test]
+    fn extracts_build_script_errors_without_panic_note() {
+        let stderr = "error: failed to run custom build command for `app`\n\n  --- stderr\n\n  weld: the container could not be compiled (1 error(s)):\n\n    Cannot autowire service \"a\": ...\n\nerror: could not compile `app`\n";
+        assert_eq!(build_errors(stderr), ["Cannot autowire service \"a\": ..."]);
     }
 
     #[test]

@@ -87,6 +87,14 @@ fn debug_commands_on_the_blog() {
     ]);
     assert!(ok);
     assert!(out.contains("iterator [@blog::notifier::SlackChannel, @blog::notifier::EmailChannel, @blog::notifier::LogChannel]"), "{out}");
+    let (ok, out, _) = weld(&[
+        "debug:container",
+        "dispatcher::Dispatcher",
+        "--manifest-path",
+        &blog(),
+    ]);
+    assert!(ok);
+    assert!(out.contains("lazy iterator [@blog::events::SlugListener, @blog::events::SearchIndexer, @blog::events::AuditListener]"), "{out}");
     let (ok, out, _) = weld(&["debug:autowiring", "AuditLog", "--manifest-path", &blog()]);
     assert!(ok);
     assert!(

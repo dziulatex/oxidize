@@ -78,9 +78,16 @@ fn kind(scope: &ModuleScope, pt: &syn::PatType) -> Result<ArgKind, String> {
             [t] => Some(attrs::string(t).ok_or("#[autowire_iterator] expects a tag name string")?),
             _ => return Err("#[autowire_iterator] takes at most one tag name".into()),
         };
-        let elem = generic_arc(scope, &pt.ty, "Vec")
-            .ok_or("#[autowire_iterator] expects an argument of type Vec<Arc<dyn Trait>>")?;
-        return Ok(ArgKind::TaggedIterator { tag, elem });
+        let (elem, lazy) = match generic_param(scope, &pt.ty, "ServiceIterator") {
+            Some(elem) => (elem, true),
+            None => (
+                generic_arc(scope, &pt.ty, "Vec").ok_or(
+                    "#[autowire_iterator] expects an argument of type Vec<Arc<dyn Trait>> or ServiceIterator<dyn Trait>",
+                )?,
+                false,
+            ),
+        };
+        return Ok(ArgKind::TaggedIterator { tag, elem, lazy });
     }
     if let Some(attr) = find_attr(&pt.attrs, "autowire_locator") {
         let args =
@@ -236,7 +243,10 @@ fn callable(scope: &ModuleScope, attr: &syn::Attribute, ty: &syn::Type) -> Resul
     })
 }
 
-/// A type as Rust source with crate paths made canonical (generic arguments as written).
+/// A type as Rust source with crate paths made canonical, generic arguments included
+/// (`Handler<Order>` with `use crate::shop::Order` → `crate::Handler<crate::shop::Order>`),
+/// so the text means the same in the generated container as in the module it was
+/// written in.
 pub fn type_text(scope: &ModuleScope, ty: &syn::Type) -> String {
     match ty {
         syn::Type::Reference(r) => {
@@ -248,13 +258,7 @@ pub fn type_text(scope: &ModuleScope, ty: &syn::Type) -> String {
             let mutability = if r.mutability.is_some() { "mut " } else { "" };
             format!("&{lifetime}{mutability}{}", type_text(scope, &r.elem))
         }
-        syn::Type::Path(p) if p.qself.is_none() => {
-            format!(
-                "{}{}",
-                scope.resolve(&p.path).join("::"),
-                generics_text(&p.path)
-            )
-        }
+        syn::Type::Path(p) if p.qself.is_none() => path_text(scope, &p.path),
         syn::Type::Tuple(t) => {
             let items: Vec<String> = t.elems.iter().map(|e| type_text(scope, e)).collect();
             if items.len() == 1 {
@@ -263,8 +267,50 @@ pub fn type_text(scope: &ModuleScope, ty: &syn::Type) -> String {
                 format!("({})", items.join(", "))
             }
         }
+        syn::Type::TraitObject(obj) => trait_object(scope, obj).0,
+        syn::Type::Slice(s) => format!("[{}]", type_text(scope, &s.elem)),
+        syn::Type::Array(a) => format!(
+            "[{}; {}]",
+            type_text(scope, &a.elem),
+            tidy(&a.len.to_token_stream().to_string())
+        ),
+        syn::Type::Paren(p) => format!("({})", type_text(scope, &p.elem)),
         other => tidy(&other.to_token_stream().to_string()),
     }
+}
+
+/// A path resolved to its canonical form, with the last segment's generic arguments
+/// resolved too.
+fn path_text(scope: &ModuleScope, path: &syn::Path) -> String {
+    format!(
+        "{}{}",
+        scope.resolve(path).join("::"),
+        generics_text(scope, path)
+    )
+}
+
+/// `dyn A<X> + Send + 'a` → (canonical text, principal trait path without generics).
+fn trait_object(scope: &ModuleScope, obj: &syn::TypeTraitObject) -> (String, Option<String>) {
+    let mut principal = None;
+    let mut parts = Vec::new();
+    for b in &obj.bounds {
+        match b {
+            syn::TypeParamBound::Trait(t) => {
+                let path = scope.resolve(&t.path).join("::");
+                let is_auto = t
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| AUTO_TRAITS.contains(&s.ident.to_string().as_str()));
+                if !is_auto && principal.is_none() {
+                    principal = Some(path.clone());
+                }
+                parts.push(format!("{path}{}", generics_text(scope, &t.path)));
+            }
+            other => parts.push(other.to_token_stream().to_string()),
+        }
+    }
+    (format!("dyn {}", parts.join(" + ")), principal)
 }
 
 /// `Outer<Arc<X>>` → `X`.
@@ -303,35 +349,14 @@ pub fn arc_inner(scope: &ModuleScope, ty: &syn::Type) -> Option<ElemType> {
 /// A type as an [`ElemType`]: canonical text plus principal [`TypeRef`].
 pub fn elem_type(scope: &ModuleScope, ty: &syn::Type) -> Option<ElemType> {
     match ty {
-        syn::Type::Path(p) if p.qself.is_none() => {
-            let path = scope.resolve(&p.path).join("::");
-            let text = format!("{path}{}", generics_text(&p.path));
+        syn::Type::Path(p) if p.qself.is_none() => Some(ElemType {
+            text: path_text(scope, &p.path),
+            ty: TypeRef::Concrete(scope.resolve(&p.path).join("::")),
+        }),
+        syn::Type::TraitObject(obj) => {
+            let (text, principal) = trait_object(scope, obj);
             Some(ElemType {
                 text,
-                ty: TypeRef::Concrete(path),
-            })
-        }
-        syn::Type::TraitObject(obj) => {
-            let mut principal = None;
-            let mut parts = Vec::new();
-            for b in &obj.bounds {
-                match b {
-                    syn::TypeParamBound::Trait(t) => {
-                        let path = scope.resolve(&t.path).join("::");
-                        let is_auto =
-                            t.path.segments.last().is_some_and(|s| {
-                                AUTO_TRAITS.contains(&s.ident.to_string().as_str())
-                            });
-                        if !is_auto && principal.is_none() {
-                            principal = Some(path.clone());
-                        }
-                        parts.push(format!("{path}{}", generics_text(&t.path)));
-                    }
-                    other => parts.push(other.to_token_stream().to_string()),
-                }
-            }
-            Some(ElemType {
-                text: format!("dyn {}", parts.join(" + ")),
                 ty: TypeRef::Dyn(principal?),
             })
         }
@@ -339,11 +364,31 @@ pub fn elem_type(scope: &ModuleScope, ty: &syn::Type) -> Option<ElemType> {
     }
 }
 
-/// Generic arguments of the last path segment, as written (not resolved).
-fn generics_text(path: &syn::Path) -> String {
+/// Generic arguments of the last path segment, each type resolved like
+/// [`type_text`]: `<A, B = C>` or, for `Fn` traits, `(A) -> R`.
+fn generics_text(scope: &ModuleScope, path: &syn::Path) -> String {
     match path.segments.last().map(|s| &s.arguments) {
-        Some(args @ syn::PathArguments::AngleBracketed(_)) => {
-            tidy(&args.to_token_stream().to_string())
+        Some(syn::PathArguments::AngleBracketed(args)) => {
+            let items: Vec<String> = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    syn::GenericArgument::Type(t) => type_text(scope, t),
+                    syn::GenericArgument::AssocType(b) if b.generics.is_none() => {
+                        format!("{} = {}", b.ident, type_text(scope, &b.ty))
+                    }
+                    other => tidy(&other.to_token_stream().to_string()),
+                })
+                .collect();
+            format!("<{}>", items.join(", "))
+        }
+        Some(syn::PathArguments::Parenthesized(args)) => {
+            let inputs: Vec<String> = args.inputs.iter().map(|t| type_text(scope, t)).collect();
+            let output = match &args.output {
+                syn::ReturnType::Type(_, t) => format!(" -> {}", type_text(scope, t)),
+                syn::ReturnType::Default => String::new(),
+            };
+            format!("({}){output}", inputs.join(", "))
         }
         _ => String::new(),
     }
@@ -405,3 +450,6 @@ fn autowire(scope: &ModuleScope, attr: &syn::Attribute) -> Result<ArgKind, Strin
         },
     })
 }
+
+#[cfg(test)]
+mod tests;

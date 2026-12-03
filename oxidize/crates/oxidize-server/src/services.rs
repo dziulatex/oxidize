@@ -1,5 +1,5 @@
-//! `ServiceBackend` for mode B: calls PHP services and request state through
-//! the bundle's internal endpoint (`POST /_oxidize/services`, shared secret)
+//! `ServiceBackend` for mode B without a request scope (the per-call path):
+//! calls PHP services and request state through the bundle's internal endpoint (`POST /_oxidize/services`, shared secret)
 //! via the PHP transport (php-fpm or embedded), carrying the original request's credentials so that Symfony
 //! sees the same user and session.
 
@@ -12,10 +12,12 @@ use std::sync::Mutex;
 
 pub const ENDPOINT: &str = "/_oxidize/services";
 
-/// Why `ctx.dbal().transaction()` is refused in mode B.
-pub const DBAL_TRANSACTION_MODE_B: &str = "DBAL transactions are not available in mode B: every ctx.dbal() call is a separate \
-     internal request to PHP, so a transaction cannot span them. Move the unit of work into a PHP service method \
-     (called with ctx.service()), or run it in mode A, where Rust shares Doctrine's connection and transaction.";
+/// Why `ctx.dbal().transaction()` is refused on per-call requests (mode B
+/// without a request scope).
+pub const DBAL_TRANSACTION_MODE_B: &str = "DBAL transactions are not available on per-call PHP requests: this native request \
+     has no request scope (OXIDIZE_FPM_SCOPES=0, all scopes busy, or the scope could not be opened), so every ctx.dbal() \
+     call is a separate internal request to PHP and a transaction cannot span them. Enable request scopes, move the unit \
+     of work into a PHP service method (called with ctx.service()), or run it in mode A.";
 pub const SECRET_HEADER: &str = "x-oxidize-secret";
 pub const AUTHORIZE_HEADER: &str = "x-oxidize-authorize";
 
@@ -90,6 +92,49 @@ impl EndpointServices {
     pub fn take_cookies(&self) -> Vec<String> {
         std::mem::take(&mut *self.set_cookies.lock().unwrap_or_else(|p| p.into_inner()))
     }
+}
+
+/// Outcome of an authorization replay.
+pub enum Replay {
+    /// Symfony granted access: the user and the `Set-Cookie` headers it sent.
+    Granted(Option<oxidize::User>, Vec<String>),
+    /// Symfony answered by itself (401, 403, redirect): relay it as is.
+    Answer(crate::fpm::FpmReply),
+}
+
+/// Replays a request (no body, the client's credentials) with the authorize
+/// secret: Symfony's router and firewall run for the real path, and
+/// `AuthorizeListener` answers with the user, or Symfony answers 401/403/redirect.
+pub async fn authorize_replay(
+    php: &dyn PhpTransport,
+    secret: &str,
+    method: &str,
+    uri: &str,
+    credentials: &[(String, String)],
+) -> Result<Replay, String> {
+    let mut headers = credentials.to_vec();
+    headers.push((AUTHORIZE_HEADER.to_string(), secret.to_string()));
+    let reply = php.send(method, uri, &headers, Vec::new()).await?;
+    let cookies: Vec<String> =
+        reply.headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie")).map(|(_, v)| v.clone()).collect();
+    if reply.status == 200 {
+        if let Ok(v) = serde_json::from_slice::<Value>(&reply.body) {
+            if v["granted"].as_bool() == Some(true) {
+                let user = serde_json::from_value(v["user"].clone()).ok().flatten();
+                return Ok(Replay::Granted(user, cookies));
+            }
+        }
+    }
+    Ok(Replay::Answer(reply))
+}
+
+/// The credential headers (see `CREDENTIAL_HEADERS`) among `headers`.
+pub fn credentials_of(headers: &[(String, String)]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(n, _)| CREDENTIAL_HEADERS.iter().any(|c| n.eq_ignore_ascii_case(c)))
+        .map(|(n, v)| (n.to_ascii_lowercase(), v.clone()))
+        .collect()
 }
 
 fn unwrap_envelope(envelope: Value, err: impl Fn(String) -> ServiceError) -> Result<Value, ServiceError> {

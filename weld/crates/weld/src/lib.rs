@@ -18,11 +18,13 @@
 
 pub mod env;
 pub mod expr;
+pub mod iterator;
 pub mod lazy;
 pub mod locator;
 
+pub use iterator::ServiceIterator;
 pub use lazy::Lazy;
-pub use locator::ServiceLocator;
+pub use locator::{LocatorError, ServiceLocator};
 pub use weld_macros::{
     as_alias, as_decorator, as_tagged_item, autoconfigure_tag, configurator, exclude, factory,
     required, service, tag, when, when_not,

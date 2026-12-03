@@ -17,6 +17,9 @@ pub struct Fpm {
     pub front_controller: String,
     /// Absolute path of `public/` as php-fpm sees it.
     pub document_root: String,
+    /// Request scopes over FastCGI (`fpm_scope.rs`); `None` = every PHP call
+    /// of a native route is its own internal request.
+    pub scopes: Option<std::sync::Arc<crate::fpm_scope::FpmScopes>>,
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -59,7 +62,24 @@ impl PhpTransport for Fpm {
     }
 
     fn describe(&self) -> String {
-        format!("php-fpm {}", self.addr)
+        match &self.scopes {
+            Some(s) => format!(
+                "php-fpm {} (request scopes: up to {}, open timeout {} ms, limit {} ms)",
+                self.addr,
+                s.max_scopes,
+                s.open_timeout.as_millis(),
+                s.max_duration.as_millis()
+            ),
+            None => format!("php-fpm {}", self.addr),
+        }
+    }
+
+    /// A lazily opened FastCGI request held for the native request; it falls
+    /// back to per-call requests when it cannot be opened.
+    fn open_scope(&self, parts: crate::scope::ScopeParts) -> Option<Box<dyn crate::scope::PhpScope>> {
+        let scopes = self.scopes.clone()?;
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        Some(Box::new(crate::fpm_scope::FpmScope::new(self.clone(), scopes, parts, runtime)))
     }
 
     /// php-fpm: `reset_services`, `opcache_reset` and `clear_cache` run in one
@@ -139,13 +159,24 @@ impl Fpm {
         let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
         let _ = path;
         let mut params = self.params(method, uri, query).content_length(body.len());
+        // Repeated headers become one param (cookies joined with "; ", as PHP expects).
+        let mut merged: Vec<(String, String)> = Vec::new();
         for (name, value) in headers {
             let lower = name.to_ascii_lowercase();
+            match merged.iter_mut().find(|(n, _)| *n == lower) {
+                Some((_, v)) => {
+                    v.push_str(if lower == "cookie" { "; " } else { ", " });
+                    v.push_str(value);
+                }
+                None => merged.push((lower, value.clone())),
+            }
+        }
+        for (lower, value) in merged {
             if lower == "content-type" {
-                params = params.content_type(value.clone());
+                params = params.content_type(value);
             } else if lower != "content-length" && lower != "proxy" {
                 // httpoxy: never forward a Proxy header as HTTP_PROXY.
-                params = params.custom(format!("HTTP_{}", lower.replace('-', "_").to_ascii_uppercase()), value.clone());
+                params = params.custom(format!("HTTP_{}", lower.replace('-', "_").to_ascii_uppercase()), value);
             }
         }
         let stream = TcpStream::connect(self.addr).await.map_err(|e| format!("cannot connect to php-fpm at {}: {e}", self.addr))?;

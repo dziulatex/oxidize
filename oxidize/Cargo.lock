@@ -1125,6 +1125,7 @@ dependencies = [
  "erased-serde",
  "ext-php-rs",
  "oxidize-core",
+ "proptest",
  "serde",
  "serde_json",
 ]

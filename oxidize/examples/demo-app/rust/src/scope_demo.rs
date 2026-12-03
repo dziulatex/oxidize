@@ -67,6 +67,12 @@ fn slow(ms: u64, ctx: &Ctx) -> Result<Json<Value>, HttpError> {
     Ok(Json(json!({ "counts": [a, b] })))
 }
 
+/// The request as PHP sees it (method, path, query, body, form fields, uploads).
+#[route("/rust/scope/request", methods = ["POST", "PUT"], name = "rust_scope_request")]
+fn request_seen(ctx: &Ctx) -> Result<Json<Value>, HttpError> {
+    Ok(Json(probe(ctx, "request")?))
+}
+
 /// A PHP fatal error in the middle of a scope.
 #[route("/rust/scope/fatal", methods = ["GET"], name = "rust_scope_fatal")]
 fn fatal(ctx: &Ctx) -> Result<Json<Value>, HttpError> {

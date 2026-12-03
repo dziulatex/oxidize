@@ -85,7 +85,23 @@ impl RustDumper<'_> {
             ArgKind::Value(ParamValue::Bool(b)) => b.to_string(),
             ArgKind::Env(l) => self.env_code(l),
             ArgKind::Expression { ast: Some(ast), .. } => crate::expression::codegen::emit_argument(ast, self),
-            ArgKind::ServiceList { elem, ids } => {
+            ArgKind::ServiceList { elem, ids, lazy: true } => {
+                let mut e = format!("::weld::ServiceIterator::<{}>::new(::std::vec![", elem.text);
+                for id in ids {
+                    let _ = write!(
+                        e,
+                        "\n                {{\n                    let weak = self.weak.clone();\n                    ::std::boxed::Box::new(move || -> {ARC}<{t}> {{ Self::upgrade(&weak).{g}() }}) as ::weld::locator::Factory<{t}>\n                }},",
+                        t = elem.text,
+                        g = self.g(id)
+                    );
+                }
+                if !ids.is_empty() {
+                    e.push_str("\n            ");
+                }
+                e.push_str("])");
+                e
+            }
+            ArgKind::ServiceList { elem, ids, lazy: false } => {
                 if ids.is_empty() {
                     return "::std::vec::Vec::new()".into();
                 }

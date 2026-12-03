@@ -92,14 +92,15 @@ PHP app -> **PHP + Rust (mode A)** -> **Rust + PHP (mode B)** -> pure Rust.
 - **Mode A**: the extension runs inside php-fpm; Symfony stays the front.
 - **Mode B**: `oxidize-server` (axum) is the front and serves every Rust route
   natively, with the Rust listeners around it; unknown paths go to php-fpm
-  over FastCGI. For `#[is_granted]` routes the server first replays the request
-  (no body, same cookies/credentials) to Symfony with an internal secret: the
-  router and firewall run for the real path, and the bundle answers with the
-  user, or Symfony answers 401/403/redirect, which is relayed as is.
-  `ctx.service(..)` and `ctx.session()` call the Symfony container through an
-  internal endpoint with the same credentials, so PHP sees the same user and
-  session; Set-Cookie from PHP is added to the native response. External
-  `x-oxidize-*` headers and `/_oxidize/*` are refused.
+  over FastCGI. A native route runs in a **request scope** (below): one real
+  Symfony request held open for the whole Rust request, so the firewall,
+  `#[is_granted]` and every `ctx.service(..)` / `ctx.session()` call share one
+  container, user, session and transaction; Set-Cookie from PHP is added to the
+  native response. Without a scope (per-call path, see below) a guarded route
+  is authorized by a replay of the request (no body, same cookies/credentials)
+  with an internal secret, and each PHP call is its own internal request with
+  the same credentials. Either way Symfony's 401/403/redirect is relayed as
+  is. External `x-oxidize-*` headers and `/_oxidize/*` are refused.
 
 PHP behind the mode B server is either **php-fpm** over FastCGI, or **embedded**
 in the server process (`oxidize-embed`, libphp8.4-embed, server feature `embed`,
@@ -107,7 +108,55 @@ in the server process (`oxidize-embed`, libphp8.4-embed, server feature `embed`,
 fallback requests, authorization replays and service calls in-process, with
 the Oxidize module registered statically (no `.so`). Fatal errors fail only
 their request (the engine restarts); session state is reset between requests.
-One PHP thread means PHP work is serialized (~230 µs per hello request).
+With a ZTS libphp (`docker/embed-zts.Dockerfile`) it is a **pool of PHP threads**,
+one booted kernel each (`OXIDIZE_PHP_THREADS`, default one per CPU); with an NTS
+libphp it is one thread, so PHP work is serialized (~230 µs per hello request).
+
+**Request scopes.** A native route keeps one real Symfony request open for the
+whole Rust request: the firewall, session and `access_control` run once for the
+real path, `#[is_granted]` is checked once, and every PHP call of the handler
+(services, session, user, DBAL) hits the same container, request, session and
+transaction. At the end `kernel.response` and `kernel.terminate` run and
+Set-Cookie is relayed. The scope opens lazily, on the handler's first PHP call
+(or the authorization of a guarded route): a handler that never calls PHP never
+takes a PHP worker. Multipart uploads, form posts and raw bodies reach PHP as
+in the original request.
+
+- *Embedded PHP*: the scope holds one thread of the pool; services are reset
+  and the thread goes back to the pool at the end. `make oxidize-scope` runs
+  the E2E.
+- *php-fpm*: the scope holds one FastCGI request, used as a duplex channel
+  (`crates/oxidize-server/src/fpm_scope.rs`; the bundle's `FpmScopeListener`
+  turns it into the real request before the router and the firewall run). It
+  needs `OXIDIZE_SERVICE_SECRET` and holds **one php-fpm worker for the whole
+  native request**, so it is bounded: `OXIDIZE_FPM_SCOPES` scopes at once
+  (default 16, `0` turns scopes off; keep it below `pm.max_children` so
+  fallback, proxied and per-call requests always find a worker),
+  `OXIDIZE_SCOPE_OPEN_TIMEOUT_MS` to get a slot, a worker and through the
+  firewall (default 5000), and `OXIDIZE_SCOPE_MAX_MS` for a whole scope (default
+  30000): then the connection is cut, PHP ends the request (an open
+  transaction is rolled back with the connection) and later calls of the
+  handler fail. Set php-fpm's `request_terminate_timeout` above
+  `OXIDIZE_SCOPE_MAX_MS` as the last line of defence (`max_execution_time`
+  does not count the time PHP waits for Rust). Inside a scope the response
+  headers are already sent, so PHP's native session runs with
+  `session.use_cookies=0` (Symfony's session listener sets the cookie on the
+  Response, which is relayed) and a session id cannot be regenerated mid-scope.
+  A demo handler with 7 PHP calls takes 12.6 ms per request in a scope and
+  34 ms on per-call requests (sequential curl, same container).
+  `make oxidize-mode-b` runs the same scope checks over php-fpm.
+- *Per-call fallback*: when a scope cannot be opened (all slots busy past the
+  open timeout, php-fpm unreachable, an older bundle without
+  `FpmScopeListener`, output sent before the scope opened) the request runs as
+  before: the authorization replay, then one internal request per PHP call.
+  It never waits on a held worker, so a busy pool degrades instead of
+  deadlocking; the server logs it (`request scope unavailable`). DBAL
+  transactions are refused there.
+
+**PHP control.** `reset_services`, `reboot_kernel`, `clear_cache`, `opcache_reset`
+and `restart_engine` roll across the pool without failing requests:
+`POST /_oxidize/admin/php/{op}` with `OXIDIZE_ADMIN_SECRET` (over php-fpm:
+`OXIDIZE_FPM_PID_FILE`, reload with USR2).
 
 The handlers are the same code in both modes. The demo compiles one
 `handlers.rs` into the extension (`src/lib.rs`) and into the server binary
@@ -205,16 +254,17 @@ Measured (nginx + php-fpm, 4 CPUs, `BENCH=1 tests/fastpath_e2e.sh`):
 
 | State | Mode A (php-fpm) | Mode B (Rust front) | Embedded / FrankenPHP |
 |---|---|---|---|
-| Session, user, request attributes (`ctx.session()`...) | live, same request object: each side sees the other's writes immediately | through internal requests with the same cookies; ordered within a handler; attributes are mode A only | live |
-| In-memory state of a PHP service during a request | same instance, visible | **lost between calls** (each call is a fresh PHP request) | same instance within a request |
+| Session, user, request attributes (`ctx.session()`...) | live, same request object: each side sees the other's writes immediately | request scope (php-fpm worker held for the native request): live, the same Symfony request. Per-call fallback: through internal requests with the same cookies; ordered within a handler | live |
+| In-memory state of a PHP service during a request | same instance, visible | request scope: same instance. Per-call fallback: **lost between calls** (each call is a fresh PHP request) | same instance within a request |
 | Rust statics / `OnceLock` caches | **one copy per php-fpm worker**, lost on worker recycling | one process: truly shared | one process: truly shared |
 | `oxidize::shared` / `Oxidize\Shared` | one store for all workers and both languages | process memory, same API | process memory, same API |
-| Database | via PHP services (Doctrine) or Rust (sqlx); separate connections | same | same |
+| Database | via PHP services (Doctrine) or Rust (sqlx); separate connections | same; a Doctrine transaction spans `ctx.dbal()` calls in a request scope only | same |
 
 Rules of thumb: anything that must be consistent goes to `oxidize::shared`, the
 database or Redis, not to Rust statics, so the code behaves the same before and
-after you flip from mode A to mode B. In mode B, keep chatty or transactional
-PHP calls out of native routes (or move that use case to Rust as a whole).
+after you flip from mode A to mode B. In mode B without request scopes, keep
+chatty or transactional PHP calls out of native routes (or move that use case to
+Rust as a whole).
 
 ### Edge cases worth knowing
 
@@ -329,18 +379,29 @@ Across runtimes:
 - Data crosses the boundary as values (arrays/JSON-like), not live objects:
   no Doctrine entities with lazy loading on the Rust side.
 - Every call pays for conversion; move coarse-grained work, not getters called
-  thousands of times in a loop.
+  thousands of times in a loop. Values are read from and written to zvals
+  directly (no JSON); in a CLI loop a 1000-row argument costs about 50 µs and
+  a 1000-row result about 90 µs (PHP's own `json_decode` of the same rows: 240 µs).
 - Rust code that opens its own DB connection runs outside Doctrine's transaction;
-  `ctx.dbal()` runs on Doctrine's connection instead (shared transaction in mode A only).
+  `ctx.dbal()` runs on Doctrine's connection instead (shared transaction in mode A
+  and in mode B request scopes).
 - The extension must be loaded when the container is compiled (Messenger
   handlers, listeners and Rust services are discovered at compile time).
 - Tested on NTS PHP 8.4 (php-fpm, CLI, embed, Swoole, RoadRunner, Messenger and
   Scheduler workers) and ZTS PHP 8.4 on FrankenPHP, in classic and worker mode;
   see "Runtimes". The .so must be built for the same flavour (NTS vs ZTS).
-- Mode B: Symfony's own kernel listeners do not run for natively served routes;
-  `#[is_granted]` costs one PHP round trip (the authorization replay);
-  `ctx.attributes()` is mode A only. Rust console commands run in PHP's CLI
-  (`bin/console` with the extension), not in the server.
+- Mode B: Symfony's own kernel listeners run once per request scope (around the
+  scope, not the Rust handler) and not at all on the per-call path, where
+  `#[is_granted]` costs one extra PHP round trip (the authorization replay)
+  and `ctx.attributes()` is refused (in a scope it reaches the attributes of
+  the scope's Symfony request). Over php-fpm a request scope holds a php-fpm
+  worker while the Rust handler runs, including its non-PHP work: size
+  `pm.max_children` for that, keep `OXIDIZE_FPM_SCOPES` below it, and do not
+  make a native handler wait on a request to the same php-fpm pool (it can
+  only wait until `OXIDIZE_SCOPE_MAX_MS`). Code that reads `php://input`
+  directly inside a php-fpm scope blocks (use `$request->getContent()`). Rust
+  console commands run in PHP's CLI (`bin/console` with the extension), not in
+  the server.
 
 ## Layout and tests
 

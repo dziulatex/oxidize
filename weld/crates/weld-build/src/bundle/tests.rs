@@ -39,6 +39,7 @@ impl Bundle for ExtBundle {
         b.register("ext::Plugins")
             .factory("ext::Plugins::collect")
             .tagged_iterator("all", "ext.plugin", "ext::Plugin")
+            .lazy_tagged_iterator("lazy", "ext.plugin", "ext::Plugin")
             .public(true);
         b.autoconfigure_attribute(
             "ext_plugin",
@@ -127,9 +128,14 @@ fn typed_configuration_and_parameter_defaults() {
 
 #[test]
 fn attribute_autoconfiguration_tags_services_and_feeds_the_iterator() {
-    let c = compile(app(APP).bundle(ExtBundle::default()))
-        .unwrap()
-        .container;
+    let c = compile(app(APP).bundle(ExtBundle::default())).unwrap();
+    assert!(
+        c.code
+            .contains("::weld::ServiceIterator::<dyn ::ext::Plugin>::new(::std::vec!["),
+        "{}",
+        c.code
+    );
+    let c = c.container;
     assert_eq!(
         c.definitions["app::Audit"].tags,
         vec![Tag::new("ext.plugin")]
@@ -145,7 +151,13 @@ fn attribute_autoconfiguration_tags_services_and_feeds_the_iterator() {
                 ty: TypeRef::Dyn("ext::Plugin".into())
             },
             ids: vec!["app::Audit".into()],
+            lazy: false,
         }
+    );
+    assert!(
+        matches!(&args[1].kind, ArgKind::ServiceList { ids, lazy: true, .. } if *ids == ["app::Audit"]),
+        "{:?}",
+        args[1]
     );
     let err = compile(
         app("pub struct Lonely;\n#[ext_plugin] impl Lonely {}\n").bundle(ExtBundle::default()),

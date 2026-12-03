@@ -2,13 +2,17 @@
 //!
 //! - `#[route]` handlers without `#[is_granted]` are served natively, with the
 //!   Rust `#[listener]`s applied around them.
-//! - Routes with `#[is_granted]` and every unknown path go to PHP (php-fpm or embedded), where
-//!   Symfony (and the Oxidize extension, if loaded) handles them as in mode A,
-//!   so the firewall is never bypassed.
-//! - `ctx.service(..)` reaches the Symfony container through the bundle's
-//!   internal endpoint; external requests to `/_oxidize/*` are refused.
+//! - Routes with `#[is_granted]` are served natively when the service secret is
+//!   set, after Symfony's firewall authorized them (in the request scope, or by
+//!   an authorization replay); without it they go to PHP. Every unknown path goes
+//!   to PHP (php-fpm or embedded), so the firewall is never bypassed.
+//! - `ctx.service(..)` reaches the Symfony container in a request scope (one
+//!   Symfony request held open for the native request, `scope.rs`), or through
+//!   the bundle's internal endpoint; external requests to `/_oxidize/*` are refused.
 
 pub mod fpm;
+pub mod fpm_scope;
+pub mod fpm_wire;
 pub mod scope;
 pub mod services;
 
@@ -53,10 +57,11 @@ impl Config {
         let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         let front = std::env::var("OXIDIZE_FRONT_CONTROLLER").map_err(|_| "OXIDIZE_FRONT_CONTROLLER is required".to_string())?;
         let document_root = std::path::Path::new(&front).parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let service_secret = std::env::var("OXIDIZE_SERVICE_SECRET").ok().filter(|s| !s.is_empty());
         Ok(Self {
             listen: var("OXIDIZE_LISTEN", "0.0.0.0:8080").parse().map_err(|e| format!("OXIDIZE_LISTEN: {e}"))?,
-            php: php_from_env(front, document_root)?,
-            service_secret: std::env::var("OXIDIZE_SERVICE_SECRET").ok().filter(|s| !s.is_empty()),
+            php: php_from_env(front, document_root, service_secret.as_deref())?,
+            service_secret,
             natives: None,
             admin_secret: std::env::var("OXIDIZE_ADMIN_SECRET").ok().filter(|s| !s.is_empty()),
             fpm_pid_file: std::env::var("OXIDIZE_FPM_PID_FILE").ok().filter(|s| !s.is_empty()),
@@ -77,9 +82,14 @@ impl Config {
     }
 }
 
-fn php_from_env(front: String, document_root: String) -> Result<Arc<dyn PhpTransport>, String> {
+fn php_from_env(front: String, document_root: String, secret: Option<&str>) -> Result<Arc<dyn PhpTransport>, String> {
     match std::env::var("OXIDIZE_PHP").as_deref().unwrap_or("fpm") {
         "fpm" => Ok(Arc::new(Fpm {
+            // Request scopes need the service secret (the bundle checks it).
+            scopes: match secret {
+                Some(secret) => fpm_scope::FpmScopes::from_env(secret.to_string())?.map(Arc::new),
+                None => None,
+            },
             addr: std::env::var("OXIDIZE_FPM")
                 .unwrap_or_else(|_| "127.0.0.1:9000".into())
                 .parse()
@@ -300,28 +310,15 @@ enum Authorization {
     Answer(HttpResponse<Body>),
 }
 
-/// Replays the request (no body) with the authorize secret: Symfony's router and
-/// firewall run for the real path; AuthorizeListener answers with the user, or
-/// Symfony answers 401/403/redirect, which is relayed as is.
+/// Replays the request (no body) with the authorize secret (see
+/// `services::authorize_replay`).
 async fn authorize(config: &Config, secret: &str, parts: &axum::http::request::Parts) -> Authorization {
     let uri = parts.uri.path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/".into());
-    let mut headers = credentials(&parts.headers);
-    headers.push((services::AUTHORIZE_HEADER.to_string(), secret.to_string()));
-    let reply = match config.php.send(parts.method.as_str(), &uri, &headers, Vec::new()).await {
-        Ok(r) => r,
-        Err(e) => return Authorization::Answer(status(StatusCode::BAD_GATEWAY, &e)),
-    };
-    let cookies: Vec<String> =
-        reply.headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie")).map(|(_, v)| v.clone()).collect();
-    if reply.status == 200 {
-        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&reply.body) {
-            if v["granted"].as_bool() == Some(true) {
-                let user = serde_json::from_value(v["user"].clone()).ok().flatten();
-                return Authorization::Granted(user, cookies);
-            }
-        }
+    match services::authorize_replay(&*config.php, secret, parts.method.as_str(), &uri, &credentials(&parts.headers)).await {
+        Ok(services::Replay::Granted(user, cookies)) => Authorization::Granted(user, cookies),
+        Ok(services::Replay::Answer(reply)) => Authorization::Answer(reply.into_http()),
+        Err(e) => Authorization::Answer(status(StatusCode::BAD_GATEWAY, &e)),
     }
-    Authorization::Answer(reply.into_http())
 }
 
 async fn native(

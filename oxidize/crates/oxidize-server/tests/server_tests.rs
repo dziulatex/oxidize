@@ -42,6 +42,7 @@ fn config() -> Config {
             addr: "127.0.0.1:1".parse().unwrap(),
             front_controller: "/app/public/index.php".into(),
             document_root: "/app/public".into(),
+            scopes: None,
         }),
         service_secret: None,
         natives: None,
@@ -215,6 +216,6 @@ fn dbal_transactions_are_refused_in_mode_b_but_queries_pass_through() {
     );
     let ctx = Ctx::new(&services);
     let refused: Result<(), ServiceError> = ctx.dbal().transaction(|_| Ok(()));
-    assert!(refused.unwrap_err().to_string().contains("DBAL transactions are not available in mode B"));
+    assert!(refused.unwrap_err().to_string().contains("DBAL transactions are not available on per-call PHP requests"));
     assert_eq!(services.state("dbal.fetch_all", vec![]).unwrap(), Some(serde_json::json!("dbal.fetch_all")));
 }

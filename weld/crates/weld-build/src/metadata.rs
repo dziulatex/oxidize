@@ -163,9 +163,10 @@ pub fn describe(c: &ContainerDefinition, kind: &ArgKind) -> String {
         },
         ArgKind::Env(l) => env(l),
         ArgKind::Expression { source, .. } => format!("expression `{source}`"),
-        ArgKind::ServiceList { ids, .. } => {
+        ArgKind::ServiceList { ids, lazy, .. } => {
             format!(
-                "iterator [{}]",
+                "{}iterator [{}]",
+                if *lazy { "lazy " } else { "" },
                 ids.iter().map(|s| id(s)).collect::<Vec<_>>().join(", ")
             )
         }

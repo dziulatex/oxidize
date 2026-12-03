@@ -149,6 +149,23 @@ final class RustRoutesTest extends WebTestCase
         }
     }
 
+    public function testRustResultsArriveAsPhpArraysAndGoBackUnchanged(): void
+    {
+        self::assertSame(
+            [['price' => 1.5, 'qty' => 1], ['price' => 2.5, 'qty' => 2], ['price' => 3.5, 'qty' => 3]],
+            \Oxidize\Kernel::callFunction('sample_lines', [3], null),
+        );
+        self::assertSame([], \Oxidize\Kernel::callFunction('sample_lines', [0], null));
+        // 1000 rows PHP <- Rust, then PHP -> Rust: the Rust calculator sees the same lines.
+        $lines = \Oxidize\Kernel::callFunction('sample_lines', [1000], null);
+        self::assertCount(1000, $lines);
+        self::assertSame(['price' => 1000.5, 'qty' => 6], $lines[999]);
+        self::bootKernel();
+        $rust = self::getContainer()->get(\App\Pricing\PriceCalculatorInterface::class)->quote($lines, 'PL');
+        $net = array_sum(array_map(fn (array $l) => $l['price'] * $l['qty'], $lines));
+        self::assertSame(round($net, 2), $rust->net);
+    }
+
     public function testRustWritesSessionAndPhpReadsIt(): void
     {
         $client = self::createClient();

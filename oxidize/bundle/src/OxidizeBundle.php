@@ -19,6 +19,7 @@ use Oxidize\Bundle\DependencyInjection\CachePoolsPass;
 use Oxidize\Bundle\DependencyInjection\CommandsPass;
 use Oxidize\Bundle\DependencyInjection\ListenersPass;
 use Oxidize\Bundle\EventListener\AuthorizeListener;
+use Oxidize\Bundle\EventListener\FpmScopeListener;
 use Oxidize\Bundle\EventListener\ReplaceRoutesListener;
 use Oxidize\Bundle\FastPath\FastRoutesWarmer;
 use Oxidize\Bundle\DependencyInjection\MessengerHandlersPass;
@@ -139,6 +140,14 @@ final class OxidizeBundle extends AbstractBundle
         $services->set(AuthorizeListener::class)
             ->args([new Reference(ServiceBridge::class), $config['service_endpoint_secret']])
             ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => 7]);
+        if ('' !== $config['service_endpoint_secret']) {
+            // Mode B over php-fpm: request scopes (the Rust server holds one request open).
+            $services->set(FpmScopeListener::class)
+                ->args([new Reference(ServiceBridge::class), $config['service_endpoint_secret']])
+                ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => 4096])
+                ->tag('kernel.event_listener', ['event' => 'kernel.response', 'method' => 'onResponse', 'priority' => -2048])
+                ->tag('kernel.event_listener', ['event' => 'kernel.terminate', 'method' => 'onTerminate', 'priority' => -2048]);
+        }
         $services->set(RequestPacker::class)
             ->args([new Reference('security.token_storage', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
         $services->set(ServiceEndpointController::class)

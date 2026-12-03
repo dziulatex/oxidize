@@ -45,15 +45,25 @@ pub enum ArgKind {
     /// A validated env lookup.
     Env(EnvLookup),
     /// `#[autowire_iterator]` before resolution (`tag: None` = the element trait's
-    /// `#[autoconfigure_tag]`).
-    TaggedIterator { tag: Option<String>, elem: ElemType },
+    /// `#[autoconfigure_tag]`). `lazy` for `ServiceIterator<T>`, eager for `Vec<Arc<T>>`.
+    TaggedIterator {
+        tag: Option<String>,
+        elem: ElemType,
+        lazy: bool,
+    },
     /// `#[autowire_locator]` before resolution.
     Locator {
         source: LocatorSource,
         elem: ElemType,
     },
-    /// Resolved iterator: services instantiated eagerly, in priority order.
-    ServiceList { elem: ElemType, ids: Vec<String> },
+    /// Resolved iterator, in priority order: a `Vec` built with the service
+    /// (`lazy: false`) or a `weld::ServiceIterator` building each service as
+    /// iteration reaches it (`lazy: true`).
+    ServiceList {
+        elem: ElemType,
+        ids: Vec<String>,
+        lazy: bool,
+    },
     /// Resolved locator: key → service id, instantiated lazily on `get`.
     ServiceMap {
         elem: ElemType,

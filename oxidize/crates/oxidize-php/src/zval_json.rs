@@ -3,7 +3,8 @@
 //! Objects are not converted: the PHP side (`ServiceBridge`) normalizes them
 //! to arrays first, so Rust only ever sees plain data.
 
-use ext_php_rs::types::{ArrayKey, ZendHashTable, Zval};
+use crate::zval_ht::{self, Key};
+use ext_php_rs::types::{ZendHashTable, Zval};
 use ext_php_rs::flags::DataType;
 use serde_json::{Map, Number, Value};
 
@@ -43,16 +44,14 @@ pub fn zval_to_json(z: &Zval) -> Result<Value, ConvertError> {
 }
 
 fn hashtable_to_json(ht: &ZendHashTable) -> Result<Value, ConvertError> {
-    if ht.has_sequential_keys() {
-        return ht.values().map(zval_to_json).collect::<Result<Vec<_>, _>>().map(Value::Array);
+    if zval_ht::is_list(ht) {
+        return zval_ht::values(ht).map(zval_to_json).collect::<Result<Vec<_>, _>>().map(Value::Array);
     }
-    let mut map = Map::with_capacity(ht.len());
-    for (key, val) in ht {
+    let mut map = Map::with_capacity(zval_ht::len(ht));
+    for (key, val) in zval_ht::entries(ht) {
         let k = match key {
-            ArrayKey::Long(i) => i.to_string(),
-            ArrayKey::String(s) => s,
-            ArrayKey::Str(s) => s.to_string(),
-            ArrayKey::ZendString(s) => String::from_utf8_lossy(s.as_bytes()).into_owned(),
+            Key::Long(i) => i.to_string(),
+            Key::Str(s) => String::from_utf8_lossy(s.as_bytes()).into_owned(),
         };
         map.insert(k, zval_to_json(val)?);
     }

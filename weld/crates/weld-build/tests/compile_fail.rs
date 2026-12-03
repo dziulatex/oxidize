@@ -114,6 +114,19 @@ fn circular_reference() {
     );
 }
 
+/// An eager `Vec` iterator is a construction-time edge; a `ServiceIterator` is not
+/// (the blog's Dispatcher <-> AuditListener builds).
+#[test]
+fn eager_iterator_cycle() {
+    assert_fails_with(
+        "iterator_eager_cycle",
+        &[
+            "Circular reference detected for service \"fixture_iterator_eager_cycle::Audit\", path: \
+           \"fixture_iterator_eager_cycle::Audit -> fixture_iterator_eager_cycle::Bus -> fixture_iterator_eager_cycle::Audit\".",
+        ],
+    );
+}
+
 #[test]
 fn missing_parameter() {
     assert_fails_with(

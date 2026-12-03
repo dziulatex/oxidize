@@ -8,7 +8,34 @@ use crate::{Ctx, ServiceBackend};
 use serde_json::Value;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-pub type MethodFn = fn(&mut dyn ArgSource, &Ctx<'_>) -> Result<Value, String>;
+/// Generated wrapper of a `#[rust_service]` method or `#[rust_fn]`: decodes the
+/// arguments, calls the function and hands its result to the sink.
+pub type MethodFn = fn(&mut dyn ArgSource, &Ctx<'_>, &mut dyn ResultSink) -> Result<(), String>;
+
+/// Where a call's result goes: a JSON value ([`JsonSink`]: mode B, tests) or
+/// straight into a PHP value (the extension), with no intermediate JSON tree.
+pub trait ResultSink {
+    /// Called once with the (successful) result.
+    fn put(&mut self, value: &dyn erased_serde::Serialize) -> Result<(), String>;
+
+    /// A builder the result is written into instead of `put`, without
+    /// type-erased dispatch per value (see [`crate::tree`]). The sink takes
+    /// the finished value from it.
+    fn builder(&mut self) -> Option<&mut dyn crate::tree::Builder> {
+        None
+    }
+}
+
+/// Collects the result as a `serde_json::Value`.
+#[derive(Default)]
+pub struct JsonSink(pub Option<Value>);
+
+impl ResultSink for JsonSink {
+    fn put(&mut self, value: &dyn erased_serde::Serialize) -> Result<(), String> {
+        self.0 = Some(serde_json::to_value(value).map_err(|e| format!("result encoding failed: {e}"))?);
+        Ok(())
+    }
+}
 
 /// Where call arguments come from: JSON values (mode B, tests) or PHP values
 /// decoded directly (the extension), with no intermediate JSON tree.
@@ -19,6 +46,12 @@ pub trait ArgSource {
     }
     /// A deserializer for argument `i` (each argument is taken at most once).
     fn deserializer<'a>(&'a mut self, i: usize) -> Option<Box<dyn erased_serde::Deserializer<'a> + 'a>>;
+
+    /// Argument `i` as a host value read without type-erased dispatch per
+    /// value (see [`crate::tree`]); preferred over `deserializer` when given.
+    fn node<'a>(&'a self, _i: usize) -> Option<&'a dyn crate::tree::Node<'a>> {
+        None
+    }
 }
 
 /// Arguments as JSON values.
@@ -80,6 +113,19 @@ pub fn call_service_with(
     args: &mut dyn ArgSource,
     backend: &dyn ServiceBackend,
 ) -> Result<Value, String> {
+    let mut out = JsonSink::default();
+    call_service_into(implements, method, args, backend, &mut out)?;
+    Ok(out.0.unwrap_or(Value::Null))
+}
+
+/// Like [`call_service_with`], with the result written to `out`.
+pub fn call_service_into(
+    implements: &str,
+    method: &str,
+    args: &mut dyn ArgSource,
+    backend: &dyn ServiceBackend,
+    out: &mut dyn ResultSink,
+) -> Result<(), String> {
     let svc = inventory::iter::<RustService>
         .into_iter()
         .find(|s| s.implements == implements)
@@ -90,7 +136,7 @@ pub fn call_service_with(
         .find(|m| m.name == method)
         .ok_or_else(|| format!("Rust service {} has no method {method}()", svc.rust_type))?;
     let ctx = Ctx::new(backend);
-    catch_unwind(AssertUnwindSafe(|| (m.func)(args, &ctx))).unwrap_or_else(|p| {
+    catch_unwind(AssertUnwindSafe(|| (m.func)(args, &ctx, out))).unwrap_or_else(|p| {
         Err(format!("{}::{method}() panicked: {}", svc.rust_type, crate::registry::panic_message(p.as_ref())))
     })
 }
@@ -98,6 +144,9 @@ pub fn call_service_with(
 /// Decodes argument `i` of a call; used by generated code.
 #[doc(hidden)]
 pub fn arg<T: serde::de::DeserializeOwned>(args: &mut dyn ArgSource, i: usize, name: &str) -> Result<T, String> {
+    if let Some(node) = args.node(i) {
+        return T::deserialize(crate::tree::NodeDeserializer(node)).map_err(|e| format!("argument ${name}: {e}"));
+    }
     match args.deserializer(i) {
         Some(mut d) => erased_serde::deserialize::<T>(&mut *d).map_err(|e| format!("argument ${name}: {e}")),
         // Missing trailing arguments behave like null (Option<T> = None).
@@ -108,6 +157,14 @@ pub fn arg<T: serde::de::DeserializeOwned>(args: &mut dyn ArgSource, i: usize, n
 /// What a Rust service method may return.
 pub trait IntoServiceResult {
     fn into_service_result(self) -> Result<Value, String>;
+
+    /// Hands the result to `out` (generated code); the default goes through JSON.
+    fn emit(self, out: &mut dyn ResultSink) -> Result<(), String>
+    where
+        Self: Sized,
+    {
+        out.put(&self.into_service_result()?)
+    }
 }
 
 impl<T: serde::Serialize, E: std::fmt::Display> IntoServiceResult for Result<T, E> {
@@ -115,12 +172,27 @@ impl<T: serde::Serialize, E: std::fmt::Display> IntoServiceResult for Result<T, 
         let v = self.map_err(|e| e.to_string())?;
         serde_json::to_value(v).map_err(|e| format!("result encoding failed: {e}"))
     }
+
+    fn emit(self, out: &mut dyn ResultSink) -> Result<(), String> {
+        emit(out, self.map_err(|e| e.to_string())?)
+    }
 }
 
-/// Wraps plain (infallible) return values; used by generated code.
+/// Wraps plain (infallible) return values.
 #[doc(hidden)]
 pub fn ok<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| format!("result encoding failed: {e}"))
+}
+
+/// Hands a plain (infallible) return value to `out`; used by generated code.
+#[doc(hidden)]
+pub fn emit<T: serde::Serialize>(out: &mut dyn ResultSink, v: T) -> Result<(), String> {
+    match out.builder() {
+        Some(b) => v
+            .serialize(crate::tree::BuilderSerializer(b))
+            .map_err(|e| format!("result encoding failed: {e}")),
+        None => out.put(&v),
+    }
 }
 
 /// `ServiceBackend` over the `#[rust_service]` registry: ids are the PHP

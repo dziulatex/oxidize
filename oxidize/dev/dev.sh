@@ -34,7 +34,8 @@ echo "building the extension..."
 build
 docker build -q -t oxidize-bench "$OXI/bench" >/dev/null
 docker rm -f "$NAME" >/dev/null 2>&1 || true
-docker run -d --name "$NAME" -p "127.0.0.1:$PORT:80" -e APP_ENV=dev -e APP_DEBUG=1 \
+# php-fpm (root master) creates the shared store; bin/console runs as the host user.
+docker run -d --name "$NAME" -p "127.0.0.1:$PORT:80" -e APP_ENV=dev -e APP_DEBUG=1 -e OXIDIZE_SHARED_MODE=0666 \
   -v "$OXI:/work" -v "$OXI/dev/dev.ini:/usr/local/etc/php/conf.d/zzz-dev.ini:ro" \
   oxidize-bench sh -c 'nginx && exec php-fpm -F' >/dev/null
 trap 'echo; docker rm -f "$NAME" >/dev/null; echo stopped' EXIT

@@ -175,7 +175,13 @@ fn map_named(name: &str, cfg: SharedConfig) -> Result<Region, String> {
         }
     };
     if fd < 0 {
-        return Err(format!("shm_open({name}) failed: {}", std::io::Error::last_os_error()));
+        let e = std::io::Error::last_os_error();
+        let hint = if e.raw_os_error() == Some(libc::EACCES) {
+            " (created by another user: set OXIDIZE_SHARED_MODE, e.g. 0660, for php-fpm and the CLI)"
+        } else {
+            ""
+        };
+        return Err(format!("shm_open({name}) failed: {e}{hint}"));
     }
     let close = |fd| unsafe { libc::close(fd) };
     if created && (unsafe { libc::fchmod(fd, segment_mode()) } != 0 || unsafe { libc::ftruncate(fd, len as libc::off_t) } != 0) {

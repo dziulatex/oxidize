@@ -76,8 +76,11 @@ jobs:
           workspaces: weld
       - name: Build the dev image
         run: make image
-      - name: Clippy on the PHP glue (needs PHP headers)
-        run: docker run --rm -u "$(id -u):$(id -g)" -e CARGO_HOME=/repo/oxidize/.cargo-docker -e CARGO_TARGET_DIR=/repo/oxidize/target-docker -v "$PWD:/repo" -w /repo/oxidize oxidize-dev cargo clippy -q -p oxidize-php -- -D warnings
+      - name: PHP glue (needs PHP headers): clippy and zval tests against embedded PHP
+        run: |
+          D='docker run --rm -u '"$(id -u):$(id -g)"' -e CARGO_HOME=/repo/oxidize/.cargo-docker -e CARGO_TARGET_DIR=/repo/oxidize/target-docker -v '"$PWD"':/repo -w /repo/oxidize oxidize-dev'
+          $D cargo clippy -q -p oxidize-php -- -D warnings
+          $D env LIBRARY_PATH=/usr/local/lib cargo test -q -p oxidize-php
       - name: Demo app E2E (mode A)
         run: make oxidize-e2e
       - name: Mode B E2E (Rust front, php-fpm fallback)

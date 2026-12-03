@@ -130,9 +130,11 @@ fn build_mailer(&self) -> crate::mailer::Mailer {
 | Tags with priority and attributes: `#[tag("name", priority = 10, key = "x")]` | yes | `tags: [{ name, priority, ... }]` |
 | `#[autoconfigure_tag]` / `#[autoconfigure_tag("name")]` on a trait | yes | `_instanceof`, `#[AutoconfigureTag]` |
 | `#[as_tagged_item(index = "x", priority = n)]` | yes | `#[AsTaggedItem]` |
-| `#[autowire_iterator("tag")] v: Vec<Arc<dyn T>>` (tag optional for autoconfigured traits) | yes, eager `Vec` in priority order | `#[AutowireIterator]` (lazy iterable) |
-| `#[autowire_locator("tag", index_by = "key")] l: ServiceLocator<dyn T>` | yes, lazy | `#[AutowireLocator]` |
-| `#[autowire_locator(Mailer, Blog)] l: ServiceLocator<dyn Any + Send + Sync>` + `get_as::<T>(id)` | yes, lazy | `ServiceSubscriberInterface` |
+| `#[autowire_iterator("tag")] v: weld::ServiceIterator<dyn T>` (tag optional for autoconfigured traits) | yes, lazy: each service built when iteration reaches it, rewindable, `len()` without building; not a construction-time dependency (breaks cycles) | `#[AutowireIterator]` (lazy `RewindableGenerator`) |
+| `#[autowire_iterator("tag")] v: Vec<Arc<dyn T>>` | yes, eager `Vec` in priority order | (no eager form in Symfony) |
+| `#[autowire_locator("tag", index_by = "key")] l: ServiceLocator<dyn T>` | yes, lazy; `get(key)` → `Option`, `try_get(key)` → `Result<_, LocatorError>` with Symfony's message | `#[AutowireLocator]`, `ServiceNotFoundException` |
+| `#[autowire_locator(Mailer, Blog)] l: ServiceLocator<dyn Any + Send + Sync>` + `get_as::<T>(id)` / `try_get_as::<T>(id)` | yes, lazy | `ServiceSubscriberInterface` |
+| Generic element types (`ServiceIterator<dyn Handler<Order>>`, `Lazy<..>`, `Option<Arc<..>>`, callable signatures) with arguments imported by `use` | yes, resolved at any depth | (PHP has no generics) |
 | `#[as_decorator(Transport, priority = n)]` + `#[inner] inner: Arc<dyn Transport>`, stacked | yes | `#[AsDecorator]`, `#[AutowireDecorated]`, `decoration_priority` |
 | `on_invalid = "exception" / "ignore" / "null"` (`null` needs `#[inner] Option<Arc<..>>`) | yes | `decoration_on_invalid` |
 | Static factory: `#[service] fn http_client(..) -> HttpClient`, or `#[factory] fn make() -> T` in an impl | yes | `factory: [Class, 'method']` |
@@ -319,7 +321,23 @@ item-order-independent dumps, back edges reported as cycles); compile-fail tests
   `query_string:` returns flat key/value pairs (no `a[]=` arrays); `base64:` must decode to
   UTF-8; `resolve:` replaces parameters known at build time; `require`, `key`, `shuffle`,
   `not` and custom processors are not implemented.
-- Tagged iterators are eager `Vec`s (Symfony's are lazy generators); use a locator for laziness.
+- `Vec<Arc<dyn T>>` iterators stay eager (all services built with the consumer, and they
+  count as construction-time dependencies, so they can form a circular reference); this is
+  kept for existing code and for callers that want a slice. `ServiceIterator<dyn T>` is
+  Symfony's lazy iterable.
+- `ServiceLocator::get` returns `Option` where Symfony's `get()` throws: a lookup by a
+  runtime key is a recoverable condition in Rust (the `HashMap::get` idiom), and changing
+  it would break existing callers. `try_get` / `try_get_as` return `LocatorError`, whose
+  `NotFound` message is Symfony's ("Service "x" not found: the current service locator
+  only knows about the "a" and "b" services."); use `?` or `.expect()` for exception-like
+  behaviour.
+- Autowiring matches a trait by its path only, not by its generic arguments:
+  `dyn Handler<A>` and `dyn Handler<B>` are the same trait to Weld. `Arc<dyn Handler<A>>`
+  with implementors of both is ambiguous (use `#[as_alias("..")]` + `#[target]`), and
+  `#[autoconfigure_tag]` on a generic trait tags every `Handler<_>` implementor, so an
+  iterator of `dyn Handler<A>` that meets a `Handler<B>`-only service is a rustc error in
+  the generated container; give each type argument its own explicit tag. Symfony has no
+  generics, so there is nothing to mirror.
 - A service tagged twice with the same name appears once in an iterator/locator (its first tag).
 - Duplicate locator keys are a build error.
 - `Lazy<T>` is an injection-point proxy (Symfony proxies whole services); dereferencing a
@@ -336,5 +354,5 @@ item-order-independent dumps, back edges reported as cycles); compile-fail tests
 - Decoration redirects aliases (`dyn Trait`) and moves the decorated service's tags to the
   outermost decorator; a consumer of the concrete type (`Arc<SmtpTransport>`) still gets the
   undecorated service, since a decorator is a different Rust type.
-- Locators hold a `Weak` reference to the container: using one after the last `Container`
+- Locators and `ServiceIterator`s hold a `Weak` reference to the container: using one after the last `Container`
   handle is dropped panics with "a lazy service reference outlived its container".

@@ -54,11 +54,23 @@ pub fn call_function_with(
     args: &mut dyn crate::services::ArgSource,
     backend: &dyn ServiceBackend,
 ) -> Result<Value, String> {
+    let mut out = crate::services::JsonSink::default();
+    call_function_into(name, args, backend, &mut out)?;
+    Ok(out.0.unwrap_or(Value::Null))
+}
+
+/// Like [`call_function_with`], with the result written to `out`.
+pub fn call_function_into(
+    name: &str,
+    args: &mut dyn crate::services::ArgSource,
+    backend: &dyn ServiceBackend,
+    out: &mut dyn crate::services::ResultSink,
+) -> Result<(), String> {
     let f = inventory::iter::<RustFn>
         .into_iter()
         .find(|f| f.name == name)
         .ok_or_else(|| format!("No Rust function named \"{name}\""))?;
     let ctx = Ctx::new(backend);
-    catch_unwind(AssertUnwindSafe(|| (f.func)(args, &ctx)))
+    catch_unwind(AssertUnwindSafe(|| (f.func)(args, &ctx, out)))
         .unwrap_or_else(|p| Err(format!("Rust function {name}() panicked: {}", crate::registry::panic_message(p.as_ref()))))
 }

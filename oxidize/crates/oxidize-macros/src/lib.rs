@@ -492,9 +492,9 @@ fn expand_rust_service(attr: TokenStream2, mut imp: syn::ItemImpl) -> syn::Resul
             index += 1;
         }
         let result = if fallible {
-            quote!(::oxidize::services::IntoServiceResult::into_service_result(__svc.#rust_name(#(#call_args),*)))
+            quote!(::oxidize::services::IntoServiceResult::emit(__svc.#rust_name(#(#call_args),*), __out))
         } else {
-            quote!(::oxidize::services::ok(__svc.#rust_name(#(#call_args),*)))
+            quote!(::oxidize::services::emit(__out, __svc.#rust_name(#(#call_args),*)))
         };
         wrappers.push(quote! {
             #[doc(hidden)]
@@ -502,7 +502,8 @@ fn expand_rust_service(attr: TokenStream2, mut imp: syn::ItemImpl) -> syn::Resul
             fn #wrapper(
                 __args: &mut dyn ::oxidize::services::ArgSource,
                 __ctx: &::oxidize::Ctx<'_>,
-            ) -> ::core::result::Result<::oxidize::__private::serde_json::Value, ::std::string::String> {
+                __out: &mut dyn ::oxidize::services::ResultSink,
+            ) -> ::core::result::Result<(), ::std::string::String> {
                 let _ = &__ctx;
                 #(#decode)*
                 let __svc = __instance();
@@ -594,9 +595,9 @@ fn expand_rust_fn(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStre
         index += 1;
     }
     let result = if fallible {
-        quote!(::oxidize::services::IntoServiceResult::into_service_result(#fn_name(#(#call_args),*)))
+        quote!(::oxidize::services::IntoServiceResult::emit(#fn_name(#(#call_args),*), __out))
     } else {
-        quote!(::oxidize::services::ok(#fn_name(#(#call_args),*)))
+        quote!(::oxidize::services::emit(__out, #fn_name(#(#call_args),*)))
     };
     Ok(quote! {
         #func
@@ -606,7 +607,8 @@ fn expand_rust_fn(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStre
         fn #wrapper(
             __args: &mut dyn ::oxidize::services::ArgSource,
             __ctx: &::oxidize::Ctx<'_>,
-        ) -> ::core::result::Result<::oxidize::__private::serde_json::Value, ::std::string::String> {
+            __out: &mut dyn ::oxidize::services::ResultSink,
+        ) -> ::core::result::Result<(), ::std::string::String> {
             let _ = &__ctx;
             #(#decode)*
             #result

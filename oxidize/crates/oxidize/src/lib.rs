@@ -25,6 +25,7 @@ pub mod registry;
 pub mod services;
 pub mod shared;
 pub mod testing;
+pub mod tree;
 
 pub use bridges::Violation;
 pub use ctx::{Attributes, ChainBackend, Session, Ctx, FromCtx, Natives, NoServices, ServiceBackend, ServiceError, ServiceRef};

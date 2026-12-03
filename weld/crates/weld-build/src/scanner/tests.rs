@@ -140,7 +140,7 @@ fn tags_iterators_and_locators_are_scanned() {
         r#"
         use std::sync::Arc;
         use std::any::Any;
-        use weld::ServiceLocator;
+        use weld::{ServiceIterator, ServiceLocator};
         #[autoconfigure_tag] pub trait H: Send {}
         #[autoconfigure_tag("custom", priority = 3)] pub trait K {}
         #[service] #[tag("t", priority = 2, key = "a")] #[as_tagged_item(index = "ia")] pub struct A;
@@ -153,6 +153,7 @@ fn tags_iterators_and_locators_are_scanned() {
                 #[autowire_locator("t", index_by = "key")] by_key: ServiceLocator<dyn H>,
                 #[autowire_locator(A, self::C)] sub: ServiceLocator<dyn Any + Send + Sync>,
                 #[autowire_iterator] wrong: Arc<A>,
+                #[autowire_iterator] lazy: ServiceIterator<dyn H>,
             ) -> Self { C }
         }
         "#,
@@ -184,7 +185,8 @@ fn tags_iterators_and_locators_are_scanned() {
         kinds[0],
         ArgKind::TaggedIterator {
             tag: None,
-            elem: dyn_h
+            elem: dyn_h,
+            lazy: false
         }
     );
     assert_eq!(
@@ -194,7 +196,8 @@ fn tags_iterators_and_locators_are_scanned() {
             elem: ElemType {
                 text: "crate::A".into(),
                 ty: TypeRef::Concrete("crate::A".into())
-            }
+            },
+            lazy: false
         }
     );
     assert!(
@@ -207,6 +210,9 @@ fn tags_iterators_and_locators_are_scanned() {
             && elem.text == "dyn std::any::Any + Send + Sync")
     );
     assert!(matches!(&kinds[4], ArgKind::Invalid(m) if m.contains("Vec<Arc<dyn Trait>>")));
+    assert!(
+        matches!(&kinds[5], ArgKind::TaggedIterator { tag: None, elem, lazy: true } if elem.text == "dyn crate::H")
+    );
 }
 
 #[test]

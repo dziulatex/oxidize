@@ -81,6 +81,7 @@ fn iterator_orders_by_priority_then_id_and_uses_tagged_item_default() {
         ArgKind::TaggedIterator {
             tag: Some("h".into()),
             elem: elem("H"),
+            lazy: false,
         },
     );
     let ArgKind::ServiceList { ids, .. } = resolved(&mut c) else {
@@ -98,6 +99,7 @@ fn iterator_without_name_uses_autoconfigured_tag() {
         ArgKind::TaggedIterator {
             tag: None,
             elem: elem("H"),
+            lazy: true,
         },
     );
     let err = ResolveTaggedArgumentsPass
@@ -111,7 +113,9 @@ fn iterator_without_name_uses_autoconfigured_tag() {
     );
     c.instanceof
         .insert("crate::H".into(), vec![Tag::new("app::H")]);
-    assert!(matches!(resolved(&mut c), ArgKind::ServiceList { ids, .. } if ids == ["app::A"]));
+    assert!(
+        matches!(resolved(&mut c), ArgKind::ServiceList { ids, lazy: true, .. } if ids == ["app::A"])
+    );
 }
 
 #[test]
@@ -203,6 +207,7 @@ fn service_list_is_an_eager_edge_and_locator_is_lazy() {
                 kind: ArgKind::ServiceList {
                     elem: elem("H"),
                     ids: vec!["app::A".into()],
+                    lazy: false,
                 },
             },
             Argument {
@@ -213,10 +218,21 @@ fn service_list_is_an_eager_edge_and_locator_is_lazy() {
                     entries: vec![("k".into(), "app::B".into())],
                 },
             },
+            Argument {
+                name: "c".into(),
+                type_text: String::new(),
+                kind: ArgKind::ServiceList {
+                    elem: elem("H"),
+                    ids: vec!["app::C".into()],
+                    lazy: true,
+                },
+            },
         ],
     };
     assert_eq!(d.service_refs(), ["app::A"]);
-    assert_eq!(d.lazy_refs(), ["app::B"]);
+    // A lazy iterator (`ServiceIterator`) builds its services on iteration, so it is
+    // not a construction-time edge and cannot form a cycle.
+    assert_eq!(d.lazy_refs(), ["app::B", "app::C"]);
 }
 
 proptest! {

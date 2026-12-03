@@ -1467,7 +1467,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxidize"
+name = "oxidize-core"
 version = "0.1.0"
 dependencies = [
  "erased-serde",
@@ -1484,7 +1484,7 @@ version = "0.1.0"
 dependencies = [
  "csv",
  "ext-php-rs",
- "oxidize",
+ "oxidize-core",
  "oxidize-php",
  "oxidize-server",
  "redis",
@@ -1493,8 +1493,8 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
- "weld",
  "weld-build",
+ "weld-core",
 ]
 
 [[package]]
@@ -1503,7 +1503,7 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "ext-php-rs",
- "oxidize",
+ "oxidize-core",
  "oxidize-php",
  "serde_json",
  "tokio",
@@ -1524,7 +1524,7 @@ version = "0.1.0"
 dependencies = [
  "erased-serde",
  "ext-php-rs",
- "oxidize",
+ "oxidize-core",
  "serde",
  "serde_json",
 ]
@@ -1536,7 +1536,7 @@ dependencies = [
  "axum",
  "fastcgi-client",
  "libc",
- "oxidize",
+ "oxidize-core",
  "oxidize-embed",
  "serde_json",
  "tokio",
@@ -2648,16 +2648,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "weld"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
- "weld-macros",
-]
-
-[[package]]
 name = "weld-build"
 version = "0.1.0"
 dependencies = [
@@ -2666,6 +2656,16 @@ dependencies = [
  "regex",
  "serde_json",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "weld-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "weld-macros",
 ]
 
 [[package]]

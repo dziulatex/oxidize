@@ -3,9 +3,11 @@
 //! A scope keeps ONE PHP request open for one native Rust request: every PHP
 //! call of the handler (services, session, user, `is_granted`, the
 //! authorization of `#[is_granted]` routes) hits the same Symfony request and
-//! container. The embedded transport supports it (`oxidize-embed`'s thread
-//! pool); php-fpm does not (each call is an internal request, see
-//! `services.rs`), so `PhpTransport::open_scope` returns `None` there.
+//! container. The embedded transport holds a thread of `oxidize-embed`'s pool
+//! (`embed.rs`); php-fpm holds one FastCGI request used as a duplex channel
+//! (`fpm_scope.rs`), and falls back to per-call internal requests
+//! (`services.rs`) when it cannot open one. `PhpTransport::open_scope` returns
+//! `None` when scopes are off: every PHP call is then its own request.
 
 use crate::fpm::{BoxFuture, FpmReply};
 use oxidize::ServiceBackend;

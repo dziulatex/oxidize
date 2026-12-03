@@ -182,8 +182,9 @@ impl ContainerBuilder {
         Ok(Compiled { container, code })
     }
 
-    /// Compiles and writes `$OUT_DIR/container.rs`. On failure, panics with every
-    /// error so that `cargo build` stops with a readable message.
+    /// Compiles and writes `$OUT_DIR/container.rs`. On failure, prints every error
+    /// to stderr and exits with status 1, so that `cargo build` stops with a readable
+    /// message (no panic location or backtrace hint in the way).
     pub fn build(self) {
         for dir in &self.watch {
             println!("cargo:rerun-if-changed={}", dir.display());
@@ -203,7 +204,10 @@ impl ContainerBuilder {
                 std::fs::write(&meta, json)
                     .unwrap_or_else(|e| panic!("cannot write {}: {e}", meta.display()));
             }
-            Err(errors) => panic!("\n{errors}"),
+            Err(errors) => {
+                eprintln!("\n{errors}");
+                std::process::exit(1);
+            }
         }
     }
 }
