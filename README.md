@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/dziulatex/oxidize/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dziulatex/oxidize/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="status: experimental" src="https://img.shields.io/badge/status-experimental-CE422B">
   <img alt="Symfony 7.4 LTS" src="https://img.shields.io/badge/Symfony-7.4%20LTS-777BB4">
   <img alt="PHP 8.4" src="https://img.shields.io/badge/PHP-8.4-777BB4">
