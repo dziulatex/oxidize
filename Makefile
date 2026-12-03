@@ -6,7 +6,7 @@ EXT = /work/target-docker/release/liboxidize_demo.so
 # oxidize-embed: PHP as a library (libphp8.4-embed), Ubuntu + ondrej PPA image.
 DOCKER_EMBED = docker run --rm -u $(shell id -u):$(shell id -g) -e CARGO_HOME=/repo/oxidize/.cargo-docker -e CARGO_TARGET_DIR=/repo/oxidize/target-docker/embed -v $(CURDIR):/repo -w /repo/oxidize oxidize-embed-dev
 
-.PHONY: oxidize-files oxidize-bench-realistic oxidize-scope dev oxidize-ext-zts oxidize-frankenphp image embed-image embed-test oxidize-server-embed oxidize-mode-b-embed oxidize-test oxidize-bundle-test oxidize-ext oxidize-server oxidize-e2e oxidize-mode-b weld-test check runtimes-image oxidize-swoole oxidize-roadrunner oxidize-messenger oxidize-scheduler oxidize-fpm-longrun oxidize-runtimes messenger-test messenger-e2e weld-orm-e2e
+.PHONY: oxidize-demo-vendor oxidize-files oxidize-bench-realistic oxidize-scope dev oxidize-ext-zts oxidize-frankenphp image embed-image embed-test oxidize-server-embed oxidize-mode-b-embed oxidize-test oxidize-bundle-test oxidize-ext oxidize-server oxidize-e2e oxidize-mode-b weld-test check runtimes-image oxidize-swoole oxidize-roadrunner oxidize-messenger oxidize-scheduler oxidize-fpm-longrun oxidize-runtimes messenger-test messenger-e2e weld-orm-e2e
 
 # Mode A dev loop: demo app on http://127.0.0.1:8000, Rust changes live in ~3-4 s.
 dev:
@@ -88,10 +88,15 @@ oxidize-ext:
 oxidize-server:
 	$(DOCKER) sh -c 'cd examples/demo-app/rust && cargo build -q --release --bin oxidize-demo-server'
 
-oxidize-mode-b: oxidize-ext oxidize-server
+oxidize-mode-b: oxidize-ext oxidize-server oxidize-demo-vendor
 	oxidize/tests/mode_b_e2e.sh
 
-oxidize-e2e: oxidize-ext
+# Demo app dependencies, installed in the dev image (a fresh clone has no vendor/).
+# gd, zip (XLSX) and sockets (RoadRunner) are not in the dev image and not used by these E2E tests.
+oxidize-demo-vendor:
+	test -f oxidize/examples/demo-app/vendor/autoload.php || $(DOCKER) sh -c 'COMPOSER_HOME=/tmp/composer composer install -q --no-interaction --ignore-platform-req=ext-gd --ignore-platform-req=ext-sockets --ignore-platform-req=ext-zip -d examples/demo-app'
+
+oxidize-e2e: oxidize-ext oxidize-demo-vendor
 	docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR)/oxidize:/work -w /work/examples/demo-app oxidize-dev \
 		php -d extension=$(EXT) vendor/bin/phpunit
 

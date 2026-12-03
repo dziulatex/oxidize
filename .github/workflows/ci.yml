@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Same toolchain as docker/dev.Dockerfile.
+  RUST_TOOLCHAIN: 1.97.1
+
+jobs:
+  weld:
+    name: Weld (Rust workspace)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: weld
+      - run: make weld-test
+
+  oxidize-rust:
+    name: Oxidize (Rust crates)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxidize
+      - run: cd oxidize && cargo test -p oxidize-core -p oxidize-macros -p oxidize-server
+
+  bundle:
+    name: Symfony bundle (PHPUnit, PHP ${{ matrix.php }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+      - run: make oxidize-bundle-test
+
+  e2e:
+    name: E2E (extension, demo app, mode B, ORM interop)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: weld
+      - name: Build the dev image
+        run: make image
+      - name: Clippy on the PHP glue (needs PHP headers)
+        run: docker run --rm -u "$(id -u):$(id -g)" -e CARGO_HOME=/repo/oxidize/.cargo-docker -e CARGO_TARGET_DIR=/repo/oxidize/target-docker -v "$PWD:/repo" -w /repo/oxidize oxidize-dev cargo clippy -q -p oxidize-php -- -D warnings
+      - name: Demo app E2E (mode A)
+        run: make oxidize-e2e
+      - name: Mode B E2E (Rust front, php-fpm fallback)
+        run: make oxidize-mode-b
+      - name: weld-orm <-> Doctrine interop (SQLite, PostgreSQL)
+        run: make weld-orm-e2e
