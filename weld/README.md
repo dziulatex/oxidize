@@ -21,6 +21,8 @@ src/lib.rs ─ weld::include_container!();
 Wiring errors stop `cargo build` in the build script with Symfony-style messages; type
 mismatches end up in the generated code and are reported by rustc.
 
+<p align="center"><img src="../docs/assets/weld-build-error.gif" width="720" alt="Terminal: an unregistered dependency makes cargo build fail with a Symfony-style autowiring error"></p>
+
 ## Before / after
 
 **Symfony**

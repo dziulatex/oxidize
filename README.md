@@ -54,6 +54,10 @@ pub trait SaleRepository {
 }
 ```
 
+In a running app (real output, demo app in this repository):
+
+<p align="center"><img src="docs/assets/oxidize-mode-a.gif" width="720" alt="Terminal: a Rust route listed by Symfony's debug:router next to a PHP route, both answering curl, and the Rust admin route returning 401 until HTTP basic auth passes Symfony's firewall"></p>
+
 And the other direction: replace a PHP service with Rust without touching its callers.
 Every class that autowires the interface now runs Rust:
 
@@ -67,6 +71,11 @@ impl PriceCalculator {
 Messenger handlers, kernel listeners, Twig functions and console commands work the same
 way, and Rust code can read the session, the current user, Validator, Serializer, Cache
 and DBAL of the running Symfony request.
+
+On the Rust side, Weld wires services at build time, so a dependency nobody registered
+stops `cargo build` with a Symfony-style message instead of failing in production:
+
+<p align="center"><img src="docs/assets/weld-build-error.gif" width="720" alt="Terminal: adding an unregistered Clock dependency to a Weld service makes cargo build fail with 'Did you forget to add #[service] to it?'; adding #[service] fixes it"></p>
 
 ## Two modes, one codebase
 
