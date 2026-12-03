@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-14 30 388 290" width="388" height="290" role="img" aria-label="Oxidize: a purple elephant raising two rust-orange crab claws">
+  <path d="M86 214 58 248M98 222 78 262M112 228 100 274M274 214 302 248M262 222 282 262M248 228 260 274" stroke="#CE422B" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <path d="M64 196Q16 170 22 96M296 196Q344 170 338 96" stroke="#CE422B" stroke-width="16" stroke-linecap="round" fill="none"/>
+  <path d="M29.8 63.5L50.0 51.9A30 30 0 1 1 29.7 40.2Z" fill="#CE422B"/>
+  <path d="M330.2 63.5L330.3 40.2A30 30 0 1 1 310.0 51.9Z" fill="#CE422B"/>
+  <ellipse cx="100" cy="150" rx="56" ry="74" fill="#5E62A0"/><ellipse cx="260" cy="150" rx="56" ry="74" fill="#5E62A0"/>
+  <circle cx="180" cy="150" r="84" fill="#777BB4"/>
+  <path d="M180 196V266Q180 300 212 294" stroke="#777BB4" stroke-width="36" stroke-linecap="round" fill="none"/>
+  <path d="M158 204Q146 228 162 240M202 204Q214 228 198 240" stroke="#fff" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <circle cx="150" cy="136" r="10" fill="#1C1B22"/><circle cx="153" cy="132" r="3" fill="#fff"/><circle cx="210" cy="136" r="10" fill="#1C1B22"/><circle cx="213" cy="132" r="3" fill="#fff"/>
+</svg>

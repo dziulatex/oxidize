@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 330" width="380" height="330" role="img" aria-label="Mode B: a rust-orange crab with purple elephant ears and trunk">
+  <g stroke="#CE422B" stroke-linecap="round" fill="none">
+    <path d="M118 222 92 262M140 232 122 276M262 222 288 262M240 232 258 276" stroke-width="10"/>
+    <path d="M84 196Q50 214 46 250M296 196Q330 214 334 250" stroke-width="16"/>
+    <path d="M160 118 152 70M220 118 228 70" stroke-width="10"/>
+  </g>
+  <path d="M41.6 282.6L24.9 296.5A28 28 0 1 1 45.5 304.0Z" fill="#CE422B"/>
+  <path d="M338.4 282.6L334.5 304.0A28 28 0 1 1 355.1 296.5Z" fill="#CE422B"/>
+  <ellipse cx="78" cy="132" rx="52" ry="70" fill="#777BB4"/><ellipse cx="302" cy="132" rx="52" ry="70" fill="#777BB4"/>
+  <circle cx="150" cy="58" r="17" fill="#fff"/><circle cx="153" cy="60" r="8" fill="#1C1B22"/>
+  <circle cx="230" cy="58" r="17" fill="#fff"/><circle cx="227" cy="60" r="8" fill="#1C1B22"/>
+  <path d="M70 168Q70 104 190 104Q310 104 310 168Q310 224 190 230Q70 224 70 168Z" fill="#CE422B"/>
+  <path d="M190 166V236Q190 266 218 262" stroke="#777BB4" stroke-width="28" stroke-linecap="round" fill="none"/>
+  <circle cx="160" cy="150" r="6" fill="#8E2A18"/><circle cx="220" cy="150" r="6" fill="#8E2A18"/>
+</svg>
