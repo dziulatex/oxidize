@@ -76,7 +76,7 @@ jobs:
           workspaces: weld
       - name: Build the dev image
         run: make image
-      - name: PHP glue (needs PHP headers): clippy and zval tests against embedded PHP
+      - name: "PHP glue (needs PHP headers): clippy and zval tests against embedded PHP"
         run: |
           D='docker run --rm -u '"$(id -u):$(id -g)"' -e CARGO_HOME=/repo/oxidize/.cargo-docker -e CARGO_TARGET_DIR=/repo/oxidize/target-docker -v '"$PWD"':/repo -w /repo/oxidize oxidize-dev'
           $D cargo clippy -q -p oxidize-php -- -D warnings
