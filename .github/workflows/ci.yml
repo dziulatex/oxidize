@@ -211,7 +211,7 @@ jobs:
       # same PHP version from source with the embed SAPI and no extensions.
       - name: Cache embeddable PHP
         id: php-embed
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/php-embed
           key: php-embed-${{ runner.os }}-${{ runner.arch }}-${{ env.PHP_FULL_VERSION }}
