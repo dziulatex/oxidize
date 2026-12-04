@@ -1,7 +1,7 @@
 # Embed dev image: PHP 8.4 NTS as a library (libphp8.4-embed) + headers + Rust,
 # for oxidize-embed (PHP embedded in a Rust process, no php-fpm).
 # The official php images do not ship libphp, so this uses Ubuntu + the ondrej PPA.
-FROM ubuntu:24.04
+FROM ubuntu:25.10
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         software-properties-common gpg-agent ca-certificates curl git unzip pkg-config \
