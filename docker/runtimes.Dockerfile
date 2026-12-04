@@ -5,7 +5,7 @@
 #   sockets - RoadRunner workers (spiral/goridge);
 #   pcntl   - graceful stop of messenger:consume;
 #   rr      - the RoadRunner server binary.
-FROM php:8.4-cli
+FROM php:8.6-cli
 RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev libcurl4-openssl-dev procps unzip git $PHPIZE_DEPS \
  && docker-php-ext-install sockets pcntl \
  && pecl install redis-6.2.0 && docker-php-ext-enable redis \
