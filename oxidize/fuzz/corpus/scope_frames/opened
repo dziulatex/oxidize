@@ -1,0 +1,7 @@
+€X-Powered-By: PHP
+Content-Type: application/x-oxidize-scope
+
+{"t":"opened","n":"0123456789abcdef0123456789abcdef","user":null}
+{"t":"reply","n":"0123456789abcdef0123456789abcdef","seq":1,"r":{"ok":true,"value":1}}
+stray
+{"t":"finished","n":"0123456789abcdef0123456789abcdef","headers":[["Set-Cookie","a=1"]]}

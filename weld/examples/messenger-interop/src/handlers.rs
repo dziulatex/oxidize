@@ -22,9 +22,15 @@ impl OrderPlacedHandler {
 
 #[as_message_handler(from_transport = "interop_rust")]
 impl OrderPlacedHandler {
-    async fn __invoke(&self, msg: OrderPlaced, envelope: &Envelope) -> Result<String, HandlerError> {
+    async fn __invoke(
+        &self,
+        msg: OrderPlaced,
+        envelope: &Envelope,
+    ) -> Result<String, HandlerError> {
         let payload = serde_json::to_value(&msg).map_err(HandlerError::from)?;
-        self.log.record("OrderPlaced", &payload, envelope.retry_count()).await?;
+        self.log
+            .record("OrderPlaced", &payload, envelope.retry_count())
+            .await?;
         Ok(format!("rust handled order {}", msg.order_id))
     }
 }
@@ -45,7 +51,9 @@ impl FailingTaskHandler {
 impl FailingTaskHandler {
     async fn __invoke(&self, msg: FailingTask, envelope: &Envelope) -> Result<(), HandlerError> {
         let payload = serde_json::json!({ "id": msg.id });
-        self.log.record("FailingTask", &payload, envelope.retry_count()).await?;
+        self.log
+            .record("FailingTask", &payload, envelope.retry_count())
+            .await?;
         Err(HandlerError::new(format!("rust handler failed for task \"{}\"", msg.id)).with_code(17))
     }
 }
@@ -53,5 +61,8 @@ impl FailingTaskHandler {
 /// A dependency-free handler: registered through `inventory`, no container involved.
 #[as_message_handler(priority = -10)]
 fn audit_order(msg: OrderPlaced) {
-    eprintln!("[audit] order {} for {} cents", msg.order_id, msg.amount_cents);
+    eprintln!(
+        "[audit] order {} for {} cents",
+        msg.order_id, msg.amount_cents
+    );
 }

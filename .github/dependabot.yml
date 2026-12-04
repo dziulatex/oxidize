@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: ["/oxidize", "/weld", "/oxidize/examples/demo-app/rust"]
+    schedule:
+      interval: weekly
+    groups:
+      rust:
+        patterns: ["*"]
+  - package-ecosystem: composer
+    directories: ["/oxidize/bundle", "/oxidize/examples/demo-app"]
+    schedule:
+      interval: weekly
+    groups:
+      php:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: "/docker"
+    schedule:
+      interval: weekly

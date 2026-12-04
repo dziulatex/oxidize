@@ -4,8 +4,8 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{
-    parse::Parser, parse_macro_input, punctuated::Punctuated, Expr, ExprArray, ExprLit, FnArg, ItemFn, Lit,
-    LitStr, MetaNameValue, Pat, Token, Type,
+    parse::Parser, parse_macro_input, punctuated::Punctuated, Expr, ExprArray, ExprLit, FnArg,
+    ItemFn, Lit, LitStr, MetaNameValue, Pat, Token, Type,
 };
 
 /// `#[route("/path/{id}", methods = ["GET"], name = "route_name")]`
@@ -15,6 +15,11 @@ use syn::{
 /// `T: FromCtx` (e.g. `GreeterService`, native or PHP); any other argument is
 /// the route placeholder with the same name, parsed with `FromStr`.
 /// `#[is_granted("ROLE_X")]` attributes must be placed *below* `#[route]`.
+///
+/// Mode B: `scope = "required"` never runs the handler without a request
+/// scope (503 with `Retry-After` when none can be opened in time);
+/// `scope = "fallback"` allows per-call PHP requests then; without it the
+/// server's `OXIDIZE_SCOPE_POLICY` applies.
 #[proc_macro_attribute]
 pub fn route(attr: TokenStream, item: TokenStream) -> TokenStream {
     let func = parse_macro_input!(item as ItemFn);
@@ -41,6 +46,7 @@ struct RouteArgs {
     name: Option<LitStr>,
     methods: Vec<LitStr>,
     fast: bool,
+    scope: Option<String>,
 }
 
 fn parse_route_args(attr: TokenStream2) -> syn::Result<RouteArgs> {
@@ -48,10 +54,23 @@ fn parse_route_args(attr: TokenStream2) -> syn::Result<RouteArgs> {
     let exprs = parser.parse2(attr)?;
     let mut iter = exprs.into_iter();
     let path = match iter.next() {
-        Some(Expr::Lit(ExprLit { lit: Lit::Str(s), .. })) => s,
-        _ => return Err(syn::Error::new(proc_macro2::Span::call_site(), "expected the route path as the first argument")),
+        Some(Expr::Lit(ExprLit {
+            lit: Lit::Str(s), ..
+        })) => s,
+        _ => {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "expected the route path as the first argument",
+            ))
+        }
     };
-    let mut args = RouteArgs { path, name: None, methods: Vec::new(), fast: false };
+    let mut args = RouteArgs {
+        path,
+        name: None,
+        methods: Vec::new(),
+        fast: false,
+        scope: None,
+    };
     for e in iter {
         if let Expr::Path(p) = &e {
             if p.path.is_ident("fast") {
@@ -63,21 +82,59 @@ fn parse_route_args(attr: TokenStream2) -> syn::Result<RouteArgs> {
             return Err(syn::Error::new_spanned(e, "expected `key = value`"));
         };
         let key = match &*assign.left {
-            Expr::Path(p) if p.path.get_ident().is_some() => p.path.get_ident().unwrap().to_string(),
+            Expr::Path(p) if p.path.get_ident().is_some() => {
+                p.path.get_ident().unwrap().to_string()
+            }
             other => return Err(syn::Error::new_spanned(other, "expected an identifier")),
         };
         match (key.as_str(), *assign.right) {
-            ("name", Expr::Lit(ExprLit { lit: Lit::Str(s), .. })) => args.name = Some(s),
-            ("fast", Expr::Lit(ExprLit { lit: Lit::Bool(b), .. })) => args.fast = b.value,
+            (
+                "name",
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }),
+            ) => args.name = Some(s),
+            (
+                "fast",
+                Expr::Lit(ExprLit {
+                    lit: Lit::Bool(b), ..
+                }),
+            ) => args.fast = b.value,
+            (
+                "scope",
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }),
+            ) => match s.value().as_str() {
+                v @ ("required" | "fallback") => args.scope = Some(v.to_string()),
+                _ => {
+                    return Err(syn::Error::new_spanned(
+                        s,
+                        "scope must be \"required\" or \"fallback\"",
+                    ))
+                }
+            },
             ("methods", Expr::Array(ExprArray { elems, .. })) => {
                 for el in elems {
                     match el {
-                        Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) => args.methods.push(s),
-                        other => return Err(syn::Error::new_spanned(other, "methods must be string literals")),
+                        Expr::Lit(ExprLit {
+                            lit: Lit::Str(s), ..
+                        }) => args.methods.push(s),
+                        other => {
+                            return Err(syn::Error::new_spanned(
+                                other,
+                                "methods must be string literals",
+                            ))
+                        }
                     }
                 }
             }
-            (_, other) => return Err(syn::Error::new_spanned(other, format!("unknown or invalid route option `{key}`"))),
+            (_, other) => {
+                return Err(syn::Error::new_spanned(
+                    other,
+                    format!("unknown or invalid route option `{key}`"),
+                ))
+            }
         }
     }
     Ok(args)
@@ -101,7 +158,10 @@ fn expand_route(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStream
         if a.path().is_ident("is_granted") {
             granted.push(a.parse_args::<LitStr>()?);
         } else if a.path().is_ident("route") {
-            return Err(syn::Error::new_spanned(a, "a handler can have only one #[route]"));
+            return Err(syn::Error::new_spanned(
+                a,
+                "a handler can have only one #[route]",
+            ));
         } else {
             kept.push(a);
         }
@@ -110,10 +170,18 @@ fn expand_route(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStream
 
     let fn_name = func.sig.ident.clone();
     let wrapper = format_ident!("__oxidize_route_{}", fn_name);
-    let route_name = args.name.clone().unwrap_or_else(|| LitStr::new(&fn_name.to_string(), fn_name.span()));
+    let route_name = args
+        .name
+        .clone()
+        .unwrap_or_else(|| LitStr::new(&fn_name.to_string(), fn_name.span()));
     let path = &args.path;
     let methods = &args.methods;
     let fast = args.fast;
+    let scope = match args.scope.as_deref() {
+        Some("required") => quote!(::oxidize::registry::ScopePolicy::Required),
+        Some(_) => quote!(::oxidize::registry::ScopePolicy::Fallback),
+        None => quote!(::oxidize::registry::ScopePolicy::Inherit),
+    };
 
     // `#[inject] x: T` = resolve `T: FromCtx` (typed services); strip the marker.
     let mut injected = std::collections::HashSet::new();
@@ -132,7 +200,10 @@ fn expand_route(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStream
     let mut takes_request = false;
     for (i, input) in func.sig.inputs.iter().enumerate() {
         let FnArg::Typed(pt) = input else {
-            return Err(syn::Error::new_spanned(input, "route handlers must be free functions"));
+            return Err(syn::Error::new_spanned(
+                input,
+                "route handlers must be free functions",
+            ));
         };
         let ty = &*pt.ty;
         let var = format_ident!("__arg{}", i);
@@ -149,7 +220,10 @@ fn expand_route(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStream
         match last_segment(ty).as_deref() {
             Some("Request") => {
                 if takes_request {
-                    return Err(syn::Error::new_spanned(ty, "only one Request argument is allowed"));
+                    return Err(syn::Error::new_spanned(
+                        ty,
+                        "only one Request argument is allowed",
+                    ));
                 }
                 takes_request = true;
                 call_args.push(quote!(__req));
@@ -167,7 +241,10 @@ fn expand_route(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStream
             }
             _ => {
                 let Pat::Ident(pi) = &*pt.pat else {
-                    return Err(syn::Error::new_spanned(&pt.pat, "route parameter arguments need a plain name"));
+                    return Err(syn::Error::new_spanned(
+                        &pt.pat,
+                        "route parameter arguments need a plain name",
+                    ));
                 };
                 let pname = pi.ident.to_string();
                 prelude.push(quote! {
@@ -199,6 +276,7 @@ fn expand_route(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStream
                 methods: &[#(#methods),*],
                 is_granted: &[#(#granted),*],
                 fast: #fast,
+                scope: #scope,
                 handler: #wrapper,
             }
         }
@@ -224,18 +302,36 @@ fn expand_message_handler(attr: TokenStream2, func: ItemFn) -> syn::Result<Token
     let mut message: Option<LitStr> = None;
     let mut name: Option<LitStr> = None;
     for nv in parser.parse2(attr)? {
-        let key = nv.path.get_ident().map(ToString::to_string).unwrap_or_default();
-        let Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) = nv.value else {
-            return Err(syn::Error::new_spanned(nv.value, "expected a string literal"));
+        let key = nv
+            .path
+            .get_ident()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let Expr::Lit(ExprLit {
+            lit: Lit::Str(s), ..
+        }) = nv.value
+        else {
+            return Err(syn::Error::new_spanned(
+                nv.value,
+                "expected a string literal",
+            ));
         };
         match key.as_str() {
             "message" => message = Some(s),
             "name" => name = Some(s),
-            _ => return Err(syn::Error::new_spanned(nv.path, "unknown option (expected `message` or `name`)")),
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    nv.path,
+                    "unknown option (expected `message` or `name`)",
+                ))
+            }
         }
     }
     let message = message.ok_or_else(|| {
-        syn::Error::new(proc_macro2::Span::call_site(), "missing `message = \"App\\\\Message\\\\Class\"`")
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "missing `message = \"App\\\\Message\\\\Class\"`",
+        )
     })?;
     let fn_name = func.sig.ident.clone();
     let name = name.unwrap_or_else(|| LitStr::new(&fn_name.to_string(), fn_name.span()));
@@ -243,14 +339,24 @@ fn expand_message_handler(attr: TokenStream2, func: ItemFn) -> syn::Result<Token
 
     let mut inputs = func.sig.inputs.iter();
     let Some(FnArg::Typed(first)) = inputs.next() else {
-        return Err(syn::Error::new_spanned(&func.sig, "the first argument must be the message"));
+        return Err(syn::Error::new_spanned(
+            &func.sig,
+            "the first argument must be the message",
+        ));
     };
     let msg_ty = &*first.ty;
     let mut call_args = vec![quote!(__msg)];
     for input in inputs {
         match input {
-            FnArg::Typed(pt) if last_segment(&pt.ty).as_deref() == Some("Ctx") => call_args.push(quote!(__ctx)),
-            other => return Err(syn::Error::new_spanned(other, "only `&Ctx` may follow the message argument")),
+            FnArg::Typed(pt) if last_segment(&pt.ty).as_deref() == Some("Ctx") => {
+                call_args.push(quote!(__ctx))
+            }
+            other => {
+                return Err(syn::Error::new_spanned(
+                    other,
+                    "only `&Ctx` may follow the message argument",
+                ))
+            }
         }
     }
 
@@ -293,7 +399,9 @@ pub fn listener(attr: TokenStream, item: TokenStream) -> TokenStream {
 
 fn parse_i32(e: &Expr) -> syn::Result<i32> {
     match e {
-        Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) => i.base10_parse(),
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(i), ..
+        }) => i.base10_parse(),
         Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => parse_i32(&u.expr).map(|v| -v),
         other => Err(syn::Error::new_spanned(other, "expected an integer")),
     }
@@ -342,7 +450,10 @@ fn expand_php_service(id: LitStr, mut tr: syn::ItemTrait) -> syn::Result<TokenSt
     let mut forwards = Vec::new();
     for item in &mut tr.items {
         let syn::TraitItem::Fn(f) = item else {
-            return Err(syn::Error::new_spanned(item, "#[php_service] traits may only contain methods"));
+            return Err(syn::Error::new_spanned(
+                item,
+                "#[php_service] traits may only contain methods",
+            ));
         };
         let mut php_name = camel_case(&f.sig.ident.to_string());
         let mut kept = Vec::new();
@@ -350,8 +461,18 @@ fn expand_php_service(id: LitStr, mut tr: syn::ItemTrait) -> syn::Result<TokenSt
             if a.path().is_ident("php") {
                 let nv: MetaNameValue = a.parse_args()?;
                 match (&nv.value, nv.path.is_ident("name")) {
-                    (Expr::Lit(ExprLit { lit: Lit::Str(s), .. }), true) => php_name = s.value(),
-                    _ => return Err(syn::Error::new_spanned(nv, "expected #[php(name = \"phpMethod\")]")),
+                    (
+                        Expr::Lit(ExprLit {
+                            lit: Lit::Str(s), ..
+                        }),
+                        true,
+                    ) => php_name = s.value(),
+                    _ => {
+                        return Err(syn::Error::new_spanned(
+                            nv,
+                            "expected #[php(name = \"phpMethod\")]",
+                        ))
+                    }
                 }
             } else {
                 kept.push(a);
@@ -359,19 +480,32 @@ fn expand_php_service(id: LitStr, mut tr: syn::ItemTrait) -> syn::Result<TokenSt
         }
         f.attrs = kept;
         if f.default.is_some() {
-            return Err(syn::Error::new_spanned(&f.default, "#[php_service] methods must not have a body"));
+            return Err(syn::Error::new_spanned(
+                &f.default,
+                "#[php_service] methods must not have a body",
+            ));
         }
         let sig = f.sig.clone();
         let mut inputs = sig.inputs.iter();
         match inputs.next() {
             Some(FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_none() => {}
-            _ => return Err(syn::Error::new_spanned(&sig, "#[php_service] methods must take `&self`")),
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    &sig,
+                    "#[php_service] methods must take `&self`",
+                ))
+            }
         }
         let mut args = Vec::new();
         for input in inputs {
-            let FnArg::Typed(pt) = input else { unreachable!() };
+            let FnArg::Typed(pt) = input else {
+                unreachable!()
+            };
             let Pat::Ident(pi) = &*pt.pat else {
-                return Err(syn::Error::new_spanned(&pt.pat, "arguments need plain names"));
+                return Err(syn::Error::new_spanned(
+                    &pt.pat,
+                    "arguments need plain names",
+                ));
             };
             args.push(pi.ident.clone());
         }
@@ -389,9 +523,14 @@ fn expand_php_service(id: LitStr, mut tr: syn::ItemTrait) -> syn::Result<TokenSt
             }
         });
     }
-    let doc = format!("PHP-backed implementation of [`{trait_name}`] (service `{}`).", id.value());
+    let doc = format!(
+        "PHP-backed implementation of [`{trait_name}`] (service `{}`).",
+        id.value()
+    );
     let service_alias = format_ident!("{}Service", trait_name);
-    let service_doc = format!("[`{trait_name}`] from the context: native implementation if provided, PHP otherwise.");
+    let service_doc = format!(
+        "[`{trait_name}`] from the context: native implementation if provided, PHP otherwise."
+    );
     Ok(quote! {
         #tr
 
@@ -447,11 +586,24 @@ pub fn rust_service(attr: TokenStream, item: TokenStream) -> TokenStream {
 fn expand_rust_service(attr: TokenStream2, mut imp: syn::ItemImpl) -> syn::Result<TokenStream2> {
     let nv: MetaNameValue = syn::parse2(attr)?;
     let implements = match (&nv.value, nv.path.is_ident("implements")) {
-        (Expr::Lit(ExprLit { lit: Lit::Str(s), .. }), true) => s.clone(),
-        _ => return Err(syn::Error::new_spanned(nv, "expected `implements = \"App\\\\Interface\"`")),
+        (
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(s), ..
+            }),
+            true,
+        ) => s.clone(),
+        _ => {
+            return Err(syn::Error::new_spanned(
+                nv,
+                "expected `implements = \"App\\\\Interface\"`",
+            ))
+        }
     };
     if imp.trait_.is_some() {
-        return Err(syn::Error::new_spanned(&imp, "#[rust_service] goes on an inherent impl block"));
+        return Err(syn::Error::new_spanned(
+            &imp,
+            "#[rust_service] goes on an inherent impl block",
+        ));
     }
     let self_ty = imp.self_ty.clone();
     let type_name = quote!(#self_ty).to_string().replace(' ', "");
@@ -471,18 +623,27 @@ fn expand_rust_service(attr: TokenStream2, mut imp: syn::ItemImpl) -> syn::Resul
         }
         let rust_name = f.sig.ident.clone();
         let php_name = camel_case(&rust_name.to_string());
-        let wrapper = format_ident!("__oxidize_svc_{}_{}", type_name.replace("::", "_"), rust_name);
+        let wrapper = format_ident!(
+            "__oxidize_svc_{}_{}",
+            type_name.replace("::", "_"),
+            rust_name
+        );
         let mut decode = Vec::new();
         let mut call_args = Vec::new();
         let mut index = 0usize;
         for input in inputs {
-            let FnArg::Typed(pt) = input else { unreachable!() };
+            let FnArg::Typed(pt) = input else {
+                unreachable!()
+            };
             if last_segment(&pt.ty).as_deref() == Some("Ctx") {
                 call_args.push(quote!(__ctx));
                 continue;
             }
             let Pat::Ident(pi) = &*pt.pat else {
-                return Err(syn::Error::new_spanned(&pt.pat, "arguments need plain names"));
+                return Err(syn::Error::new_spanned(
+                    &pt.pat,
+                    "arguments need plain names",
+                ));
             };
             let ty = &*pt.ty;
             let var = format_ident!("__a{}", index);
@@ -512,7 +673,10 @@ fn expand_rust_service(attr: TokenStream2, mut imp: syn::ItemImpl) -> syn::Resul
         });
         entries.push(quote!(::oxidize::services::RustMethod { name: #php_name, func: #wrapper }));
     }
-    let module = format_ident!("__oxidize_service_{}", type_name.replace("::", "_").to_lowercase());
+    let module = format_ident!(
+        "__oxidize_service_{}",
+        type_name.replace("::", "_").to_lowercase()
+    );
     Ok(quote! {
         #imp
 
@@ -559,15 +723,30 @@ fn expand_rust_fn(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStre
     let mut name = LitStr::new(&fn_name.to_string(), fn_name.span());
     let mut twig = quote!(::oxidize::functions::Twig::None);
     for nv in parser.parse2(attr)? {
-        let key = nv.path.get_ident().map(ToString::to_string).unwrap_or_default();
-        let Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) = &nv.value else {
-            return Err(syn::Error::new_spanned(&nv.value, "expected a string literal"));
+        let key = nv
+            .path
+            .get_ident()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let Expr::Lit(ExprLit {
+            lit: Lit::Str(s), ..
+        }) = &nv.value
+        else {
+            return Err(syn::Error::new_spanned(
+                &nv.value,
+                "expected a string literal",
+            ));
         };
         match (key.as_str(), s.value().as_str()) {
             ("name", _) => name = s.clone(),
             ("twig", "filter") => twig = quote!(::oxidize::functions::Twig::Filter),
             ("twig", "function") => twig = quote!(::oxidize::functions::Twig::Function),
-            _ => return Err(syn::Error::new_spanned(&nv, "expected `name = \"...\"` or `twig = \"filter\" | \"function\"`")),
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    &nv,
+                    "expected `name = \"...\"` or `twig = \"filter\" | \"function\"`",
+                ))
+            }
         }
     }
     let fallible = func.attrs.iter().any(|a| a.path().is_ident("fallible"));
@@ -578,14 +757,20 @@ fn expand_rust_fn(attr: TokenStream2, mut func: ItemFn) -> syn::Result<TokenStre
     let mut index = 0usize;
     for input in &func.sig.inputs {
         let FnArg::Typed(pt) = input else {
-            return Err(syn::Error::new_spanned(input, "#[rust_fn] goes on free functions"));
+            return Err(syn::Error::new_spanned(
+                input,
+                "#[rust_fn] goes on free functions",
+            ));
         };
         if last_segment(&pt.ty).as_deref() == Some("Ctx") {
             call_args.push(quote!(__ctx));
             continue;
         }
         let Pat::Ident(pi) = &*pt.pat else {
-            return Err(syn::Error::new_spanned(&pt.pat, "arguments need plain names"));
+            return Err(syn::Error::new_spanned(
+                &pt.pat,
+                "arguments need plain names",
+            ));
         };
         let ty = &*pt.ty;
         let var = format_ident!("__a{}", index);

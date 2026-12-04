@@ -1,0 +1,16 @@
+diff -ru a/config/packages/security.yaml b/config/packages/security.yaml
+--- a/config/packages/security.yaml
++++ b/config/packages/security.yaml
+@@ -65,6 +65,12 @@
+     role_hierarchy:
+         ROLE_ADMIN: ROLE_USER
+ 
++    # Added by the Oxidize case study: the Rust admin pages are guarded here, not
++    # by an attribute, so the same rule applies in mode A (Symfony's firewall) and
++    # in mode B (the Rust server reads these rules from the bundle).
++    access_control:
++        - { path: '^/[a-z]{2}/rust/admin', roles: ROLE_ADMIN }
++
+ when@test:
+     # this configuration simplifies testing URLs protected by the security mechanism
+     # See https://symfony.com/doc/current/testing/http_authentication.html

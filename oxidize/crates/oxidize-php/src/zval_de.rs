@@ -28,7 +28,7 @@ impl ZNode {
 
 /// A serde deserializer over `z`.
 pub fn deserializer(z: &Zval) -> NodeDeserializer<'_> {
-    NodeDeserializer(ZNode::new(z))
+    NodeDeserializer::new(ZNode::new(z))
 }
 
 impl<'a> Node<'a> for ZNode {
@@ -87,9 +87,14 @@ impl oxidize::services::ArgSource for PhpArgs<'_> {
     fn len(&self) -> usize {
         self.0.len()
     }
-    fn deserializer<'a>(&'a mut self, i: usize) -> Option<Box<dyn erased_serde::Deserializer<'a> + 'a>> {
+    fn deserializer<'a>(
+        &'a mut self,
+        i: usize,
+    ) -> Option<Box<dyn erased_serde::Deserializer<'a> + 'a>> {
         let z: &'a Zval = self.0.get(i)?;
-        Some(Box::new(<dyn erased_serde::Deserializer>::erase(deserializer(z))))
+        Some(Box::new(<dyn erased_serde::Deserializer>::erase(
+            deserializer(z),
+        )))
     }
     fn node<'a>(&'a self, i: usize) -> Option<&'a dyn Node<'a>> {
         let z: &'a Zval = self.0.get(i)?;

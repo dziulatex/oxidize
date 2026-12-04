@@ -3,25 +3,55 @@
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::meta::ParseNestedMeta;
-use syn::{Attribute, Error, Expr, GenericArgument, Lit, LitStr, Path, PathArguments, Result, Type};
+use syn::{
+    Attribute, Error, Expr, GenericArgument, Lit, LitStr, Path, PathArguments, Result, Type,
+};
 
 pub const TYPES: &[&str] = &[
-    "string", "ascii_string", "text", "integer", "bigint", "smallint", "boolean", "decimal", "float",
-    "datetime", "datetime_immutable", "datetimetz", "datetimetz_immutable", "date", "date_immutable",
-    "time", "time_immutable", "json", "uuid", "guid", "simple_array", "binary", "blob",
+    "string",
+    "ascii_string",
+    "text",
+    "integer",
+    "bigint",
+    "smallint",
+    "boolean",
+    "decimal",
+    "float",
+    "datetime",
+    "datetime_immutable",
+    "datetimetz",
+    "datetimetz_immutable",
+    "date",
+    "date_immutable",
+    "time",
+    "time_immutable",
+    "json",
+    "uuid",
+    "guid",
+    "simple_array",
+    "binary",
+    "blob",
 ];
 
 /// `"datetime_immutable"` → `::weld_orm::DoctrineType::DatetimeImmutable`.
 pub fn doctrine_type(name: &LitStr) -> Result<TokenStream> {
     let v = name.value();
     if !TYPES.contains(&v.as_str()) {
-        return Err(Error::new(name.span(), format!("unknown Doctrine type '{v}'; expected one of: {}", TYPES.join(", "))));
+        return Err(Error::new(
+            name.span(),
+            format!(
+                "unknown Doctrine type '{v}'; expected one of: {}",
+                TYPES.join(", ")
+            ),
+        ));
     }
     let camel: String = v
         .split('_')
         .map(|p| {
             let mut c = p.chars();
-            c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+            c.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
         })
         .collect();
     let ident = syn::Ident::new(&camel, name.span());
@@ -73,19 +103,28 @@ fn str_list(meta: &ParseNestedMeta) -> Result<Vec<String>> {
     arr.elems
         .iter()
         .map(|e| match e {
-            Expr::Lit(syn::ExprLit { lit: Lit::Str(s), .. }) => Ok(s.value()),
+            Expr::Lit(syn::ExprLit {
+                lit: Lit::Str(s), ..
+            }) => Ok(s.value()),
             _ => Err(Error::new_spanned(e, "expected a string literal")),
         })
         .collect()
 }
 
 /// Calls `f` for each `key = value` of an attribute; a bare `#[name]` is accepted.
-pub fn each(attr: &Attribute, mut f: impl FnMut(&str, &ParseNestedMeta) -> Result<()>) -> Result<()> {
+pub fn each(
+    attr: &Attribute,
+    mut f: impl FnMut(&str, &ParseNestedMeta) -> Result<()>,
+) -> Result<()> {
     if matches!(attr.meta, syn::Meta::Path(_)) {
         return Ok(());
     }
     attr.parse_nested_meta(|meta| {
-        let key = meta.path.get_ident().map(|i| i.to_string()).unwrap_or_default();
+        let key = meta
+            .path
+            .get_ident()
+            .map(|i| i.to_string())
+            .unwrap_or_default();
         f(&key, &meta)
     })
 }
@@ -152,7 +191,11 @@ pub fn column_attr(attrs: &[Attribute]) -> Result<ColumnAttr> {
                 "unique" => out.unique = lit_bool(m)?,
                 "precision" => out.precision = Some(lit_u32(m)?),
                 "scale" => out.scale = Some(lit_u32(m)?),
-                _ => return Err(m.error("expected name, type, length, nullable, unique, precision or scale")),
+                _ => {
+                    return Err(m.error(
+                        "expected name, type, length, nullable, unique, precision or scale",
+                    ))
+                }
             }
             Ok(())
         })?;
@@ -170,8 +213,13 @@ pub struct GeneratedAttr {
 }
 
 pub fn generated_attr(attrs: &[Attribute]) -> Result<Option<GeneratedAttr>> {
-    let Some(a) = find(attrs, "generated_value") else { return Ok(None) };
-    let mut out = GeneratedAttr { strategy: "identity".into(), sequence_name: None };
+    let Some(a) = find(attrs, "generated_value") else {
+        return Ok(None);
+    };
+    let mut out = GeneratedAttr {
+        strategy: "identity".into(),
+        sequence_name: None,
+    };
     each(a, |k, m| {
         match k {
             "strategy" => {
@@ -179,7 +227,12 @@ pub fn generated_attr(attrs: &[Attribute]) -> Result<Option<GeneratedAttr>> {
                 match s.value().as_str() {
                     "identity" | "auto" => out.strategy = "identity".into(),
                     "sequence" | "uuid" | "none" => out.strategy = s.value(),
-                    _ => return Err(Error::new(s.span(), "expected identity, auto, sequence, uuid or none")),
+                    _ => {
+                        return Err(Error::new(
+                            s.span(),
+                            "expected identity, auto, sequence, uuid or none",
+                        ))
+                    }
                 }
             }
             "sequence_name" => out.sequence_name = Some(lit_str(m)?.value()),
@@ -226,8 +279,15 @@ pub struct AssocAttr {
 }
 
 pub fn assoc_attr(attrs: &[Attribute]) -> Result<Option<(Kind, AssocAttr, Span)>> {
-    for kind in [Kind::ManyToOne, Kind::OneToMany, Kind::ManyToMany, Kind::OneToOne] {
-        let Some(a) = find(attrs, kind.attr()) else { continue };
+    for kind in [
+        Kind::ManyToOne,
+        Kind::OneToMany,
+        Kind::ManyToMany,
+        Kind::OneToOne,
+    ] {
+        let Some(a) = find(attrs, kind.attr()) else {
+            continue;
+        };
         let mut out = AssocAttr::default();
         each(a, |k, m| {
             match k {
@@ -248,7 +308,8 @@ pub fn assoc_attr(attrs: &[Attribute]) -> Result<Option<(Kind, AssocAttr, Span)>
                     for part in v.split(',') {
                         let mut it = part.split_whitespace();
                         if let Some(f) = it.next() {
-                            out.order_by.push((f.to_owned(), it.next().unwrap_or("ASC").to_uppercase()));
+                            out.order_by
+                                .push((f.to_owned(), it.next().unwrap_or("ASC").to_uppercase()));
                         }
                     }
                 }
@@ -270,7 +331,9 @@ pub fn generic_of<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
     if seg.ident != wrapper {
         return None;
     }
-    let PathArguments::AngleBracketed(args) = &seg.arguments else { return None };
+    let PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
     args.args.iter().find_map(|a| match a {
         GenericArgument::Type(t) => Some(t),
         _ => None,
@@ -285,7 +348,9 @@ pub fn type_name(ty: &Type) -> Option<String> {
 
 /// `#[embedded(column_prefix = "x_" | false)]`: `None` = default prefix, `Some(None)` = none.
 pub fn embedded_attr(attrs: &[Attribute]) -> Result<Option<Option<Option<String>>>> {
-    let Some(a) = find(attrs, "embedded") else { return Ok(None) };
+    let Some(a) = find(attrs, "embedded") else {
+        return Ok(None);
+    };
     let mut prefix: Option<Option<String>> = None;
     each(a, |k, m| {
         if k != "column_prefix" {

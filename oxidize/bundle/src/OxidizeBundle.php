@@ -18,17 +18,22 @@ use Oxidize\Bundle\Bridge\RequestPacker;
 use Oxidize\Bundle\DependencyInjection\CachePoolsPass;
 use Oxidize\Bundle\DependencyInjection\CommandsPass;
 use Oxidize\Bundle\DependencyInjection\ListenersPass;
+use Oxidize\Bundle\EventListener\AccessMapListener;
 use Oxidize\Bundle\EventListener\AuthorizeListener;
 use Oxidize\Bundle\EventListener\FpmScopeListener;
+use Oxidize\Bundle\EventListener\InternalHeadersListener;
 use Oxidize\Bundle\EventListener\ReplaceRoutesListener;
 use Oxidize\Bundle\FastPath\FastRoutesWarmer;
 use Oxidize\Bundle\DependencyInjection\MessengerHandlersPass;
+use Oxidize\Bundle\DependencyInjection\ProfilerPass;
 use Oxidize\Bundle\DependencyInjection\RustServiceAdaptersPass;
 use Oxidize\Bundle\DependencyInjection\RustServicesPass;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Oxidize\Bundle\Kernel\ExtensionKernel;
 use Oxidize\Bundle\Kernel\RustKernel;
 use Oxidize\Bundle\Resource\RustRegistryResource;
+use Oxidize\Bundle\Scope\ScopeSessionStorageFactory;
+use Oxidize\Bundle\Security\AccessMapExporter;
 use Oxidize\Bundle\Routing\RustRouteLoader;
 use Oxidize\Bundle\Service\RustFunctions;
 use Oxidize\Bundle\Twig\RustTwigExtension;
@@ -75,13 +80,40 @@ final class OxidizeBundle extends AbstractBundle
                     ->scalarPrototype()->end()
                     ->defaultValue([])
                 ->end()
+                ->arrayNode('state_ops')
+                    ->info('Built-in state operations Rust may run (families: '.implode(', ', ServiceBridge::STATE_OP_FAMILIES).'). validate, serializer, event (denormalize into any class) and dbal (any SQL) are opt-in.')
+                    ->scalarPrototype()
+                        ->validate()
+                            ->ifNotInArray(ServiceBridge::STATE_OP_FAMILIES)
+                            ->thenInvalid('Unknown state operation family %s.')
+                        ->end()
+                    ->end()
+                    ->defaultValue(ServiceBridge::DEFAULT_STATE_OPS)
+                ->end()
+                ->arrayNode('profiler')
+                    ->info('Web profiler panel "Rust" (only where the profiler is enabled): what crossed the PHP <-> Rust boundary.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->booleanNode('contents')
+                            ->info('Also record argument/result contents (as truncated JSON), not only their sizes. May show personal data in profiles.')
+                            ->defaultFalse()
+                        ->end()
+                        ->integerNode('max_content_bytes')
+                            ->info('Cap of each recorded argument/result preview.')
+                            ->defaultValue(512)
+                            ->min(16)
+                        ->end()
+                    ->end()
+                ->end()
             ->end();
     }
 
-    /** @param array{services: list<string>, service_endpoint_secret: string, fast_routes: list<string>, replace: array<string, string>, dbal_connection: string} $config */
+    /** @param array{services: list<string>, state_ops: list<string>, service_endpoint_secret: string, fast_routes: list<string>, replace: array<string, string>, dbal_connection: string, profiler: array{contents: bool, max_content_bytes: int}} $config */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
         $builder->setParameter(RustServicesPass::CONFIG_PARAM, $config['services']);
+        $builder->setParameter(ProfilerPass::CONTENTS_PARAM, $config['profiler']['contents']);
+        $builder->setParameter(ProfilerPass::MAX_CONTENT_PARAM, $config['profiler']['max_content_bytes']);
         $services = $container->services();
         $services->set(RustKernel::class, ExtensionKernel::class);
         $services->set(ServiceBridge::class)
@@ -93,6 +125,7 @@ final class OxidizeBundle extends AbstractBundle
                 '$authorization' => new Reference('security.authorization_checker', ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$sessionFactory' => new Reference('session.factory', ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$ops' => tagged_iterator(self::STATE_OPS_TAG),
+                '$stateOps' => array_values(array_unique($config['state_ops'])),
             ]);
         $services->set(ValidatorOps::class)
             ->args([
@@ -137,16 +170,33 @@ final class OxidizeBundle extends AbstractBundle
         }
         // Public handle for hosts that embed PHP (oxidize-embed) and need the bridge directly.
         $services->alias('oxidize.service_bridge', ServiceBridge::class)->public();
+        // Removes the internal secret headers right after the request scope listener (4096) read
+        // its own, and keeps authenticated internal requests out of the profiler.
+        $services->set(InternalHeadersListener::class)
+            ->args([$config['service_endpoint_secret'], new Reference('profiler', ContainerInterface::NULL_ON_INVALID_REFERENCE)])
+            ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => InternalHeadersListener::PRIORITY]);
         $services->set(AuthorizeListener::class)
             ->args([new Reference(ServiceBridge::class), $config['service_endpoint_secret']])
             ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => 7]);
+        // Mode B: the access_control rules, so the Rust server knows which native
+        // requests must pass the firewall first (php-fpm: AccessMapListener; embedded: in-process).
+        $services->set(AccessMapExporter::class)
+            ->args([new Reference('security.access_map', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
+        $services->alias('oxidize.access_map', AccessMapExporter::class)->public();
         if ('' !== $config['service_endpoint_secret']) {
+            $services->set(AccessMapListener::class)
+                ->args([new Reference(AccessMapExporter::class), $config['service_endpoint_secret']])
+                ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => 4095]);
             // Mode B over php-fpm: request scopes (the Rust server holds one request open).
             $services->set(FpmScopeListener::class)
                 ->args([new Reference(ServiceBridge::class), $config['service_endpoint_secret']])
                 ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => 4096])
                 ->tag('kernel.event_listener', ['event' => 'kernel.response', 'method' => 'onResponse', 'priority' => -2048])
                 ->tag('kernel.event_listener', ['event' => 'kernel.terminate', 'method' => 'onTerminate', 'priority' => -2048]);
+            // Session id regeneration (migrate(), login) after the scope sent its headers.
+            $services->set(ScopeSessionStorageFactory::class)
+                ->decorate('session.storage.factory', null, 0, ContainerInterface::IGNORE_ON_INVALID_REFERENCE)
+                ->args([new Reference('.inner')]);
         }
         $services->set(RequestPacker::class)
             ->args([new Reference('security.token_storage', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
@@ -195,6 +245,25 @@ final class OxidizeBundle extends AbstractBundle
         return $grants;
     }
 
+    public function boot(): void
+    {
+        // Mode A: the extension must speak this bundle's protocol (throws in debug, logs otherwise).
+        Protocol::checkExtension((bool) $this->container?->getParameter('kernel.debug'));
+        self::useProjectForSharedStore((string) $this->container?->getParameter('kernel.project_dir'));
+    }
+
+    /**
+     * The shared store's default segment is per project (`/oxidize-<hash>`, see
+     * oxidize::shared::default_name): every process of the app (php-fpm,
+     * console, workers, the mode B server) derives the same name from it.
+     */
+    public static function useProjectForSharedStore(string $projectDir): void
+    {
+        if ('' !== $projectDir && class_exists(\Oxidize\Shared::class, false) && method_exists(\Oxidize\Shared::class, 'useProjectDir')) {
+            \Oxidize\Shared::useProjectDir($projectDir);
+        }
+    }
+
     public function build(ContainerBuilder $container): void
     {
         // Rebuild the container in debug mode when the Rust registry changes.
@@ -209,5 +278,7 @@ final class OxidizeBundle extends AbstractBundle
         $container->addCompilerPass(new CommandsPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
         // Before autowiring (ResolveClassPass/AutowirePass), so the interface alias wins.
         $container->addCompilerPass(new RustServiceAdaptersPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 100);
+        // Before FrameworkBundle's ProfilerPass (same type, priority 0); no-op without the profiler.
+        $container->addCompilerPass(new ProfilerPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
     }
 }

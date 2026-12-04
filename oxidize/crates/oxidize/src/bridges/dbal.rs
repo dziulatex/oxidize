@@ -32,25 +32,47 @@ fn params<P: Serialize + ?Sized>(p: &P) -> Result<Value, ServiceError> {
 
 impl Dbal<'_, '_> {
     /// Runs a statement; returns the number of affected rows.
-    pub fn execute<P: Serialize + ?Sized>(&self, sql: &str, params: &P) -> Result<u64, ServiceError> {
-        let out = self.ctx.state_op("dbal.execute", vec![sql.into(), self::params(params)?])?;
-        out.as_u64().ok_or_else(|| ServiceError::Codec("dbal.execute did not return a row count".into()))
+    pub fn execute<P: Serialize + ?Sized>(
+        &self,
+        sql: &str,
+        params: &P,
+    ) -> Result<u64, ServiceError> {
+        let out = self
+            .ctx
+            .state_op("dbal.execute", vec![sql.into(), self::params(params)?])?;
+        out.as_u64()
+            .ok_or_else(|| ServiceError::Codec("dbal.execute did not return a row count".into()))
     }
 
     /// Runs a query; every row is decoded into `T` (columns by name).
-    pub fn fetch_all<T: DeserializeOwned, P: Serialize + ?Sized>(&self, sql: &str, params: &P) -> Result<Vec<T>, ServiceError> {
-        let out = self.ctx.state_op("dbal.fetch_all", vec![sql.into(), self::params(params)?])?;
-        serde_json::from_value(out).map_err(|e| ServiceError::Codec(format!("rows of `{sql}`: {e}")))
+    pub fn fetch_all<T: DeserializeOwned, P: Serialize + ?Sized>(
+        &self,
+        sql: &str,
+        params: &P,
+    ) -> Result<Vec<T>, ServiceError> {
+        let out = self
+            .ctx
+            .state_op("dbal.fetch_all", vec![sql.into(), self::params(params)?])?;
+        serde_json::from_value(out)
+            .map_err(|e| ServiceError::Codec(format!("rows of `{sql}`: {e}")))
     }
 
     /// The first row, if any.
-    pub fn fetch_one<T: DeserializeOwned, P: Serialize + ?Sized>(&self, sql: &str, params: &P) -> Result<Option<T>, ServiceError> {
+    pub fn fetch_one<T: DeserializeOwned, P: Serialize + ?Sized>(
+        &self,
+        sql: &str,
+        params: &P,
+    ) -> Result<Option<T>, ServiceError> {
         Ok(self.fetch_all(sql, params)?.into_iter().next())
     }
 
     /// Whether a transaction is open on the connection (e.g. started by PHP code).
     pub fn in_transaction(&self) -> Result<bool, ServiceError> {
-        Ok(self.ctx.state_op("dbal.in_transaction", vec![])?.as_bool().unwrap_or(false))
+        Ok(self
+            .ctx
+            .state_op("dbal.in_transaction", vec![])?
+            .as_bool()
+            .unwrap_or(false))
     }
 
     /// Runs `f` in a transaction: committed when it returns `Ok`, rolled back on
@@ -107,11 +129,32 @@ mod tests {
         let f = fake();
         let ctx = Ctx::new(&f);
         let db = ctx.dbal();
-        assert_eq!(db.execute("INSERT INTO notes (text) VALUES (?)", &("a",)).unwrap(), 1);
-        assert_eq!(db.fetch_all::<Note, _>("SELECT * FROM notes WHERE text = :t", &json!({ "t": "a" })).unwrap(), vec![Note { id: 1, text: "a".into() }]);
-        assert_eq!(db.fetch_one::<Note, _>("SELECT * FROM notes", &()).unwrap().unwrap().id, 1);
+        assert_eq!(
+            db.execute("INSERT INTO notes (text) VALUES (?)", &("a",))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.fetch_all::<Note, _>("SELECT * FROM notes WHERE text = :t", &json!({ "t": "a" }))
+                .unwrap(),
+            vec![Note {
+                id: 1,
+                text: "a".into()
+            }]
+        );
+        assert_eq!(
+            db.fetch_one::<Note, _>("SELECT * FROM notes", &())
+                .unwrap()
+                .unwrap()
+                .id,
+            1
+        );
         assert!(!db.in_transaction().unwrap());
-        let args: Vec<Value> = f.calls().into_iter().map(|(_, a)| a.get(1).cloned().unwrap_or(Value::Null)).collect();
+        let args: Vec<Value> = f
+            .calls()
+            .into_iter()
+            .map(|(_, a)| a.get(1).cloned().unwrap_or(Value::Null))
+            .collect();
         assert_eq!(args[..3], [json!(["a"]), json!({ "t": "a" }), json!([])]);
         assert!(db.fetch_all::<u8, _>("SELECT", &()).is_err());
     }
@@ -120,9 +163,12 @@ mod tests {
     fn transaction_commits_rolls_back_and_survives_panics() {
         let f = fake();
         let ctx = Ctx::new(&f);
-        let ok: Result<u8, ServiceError> = ctx.dbal().transaction(|db| db.execute("X", &()).map(|_| 7));
+        let ok: Result<u8, ServiceError> =
+            ctx.dbal().transaction(|db| db.execute("X", &()).map(|_| 7));
         assert_eq!(ok.unwrap(), 7);
-        let err: Result<(), ServiceError> = ctx.dbal().transaction(|_| Err(ServiceError::Codec("stop".into())));
+        let err: Result<(), ServiceError> = ctx
+            .dbal()
+            .transaction(|_| Err(ServiceError::Codec("stop".into())));
         assert!(err.is_err());
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _: Result<(), ServiceError> = ctx.dbal().transaction(|_| panic!("boom"));
@@ -130,16 +176,33 @@ mod tests {
         assert!(panicked.is_err());
         assert_eq!(
             f.ops(),
-            ["dbal.begin", "dbal.execute", "dbal.commit", "dbal.begin", "dbal.rollback", "dbal.begin", "dbal.rollback"]
+            [
+                "dbal.begin",
+                "dbal.execute",
+                "dbal.commit",
+                "dbal.begin",
+                "dbal.rollback",
+                "dbal.begin",
+                "dbal.rollback"
+            ]
         );
     }
 
     #[test]
     fn begin_failure_does_not_run_the_closure() {
-        let f = FakeState::new(|_, _| Err(ServiceError::Call { id: "php.state".into(), method: "dbal.begin".into(), message: "mode B".into() }));
+        let f = FakeState::new(|_, _| {
+            Err(ServiceError::Call {
+                id: "php.state".into(),
+                method: "dbal.begin".into(),
+                message: "mode B".into(),
+            })
+        });
         let ctx = Ctx::new(&f);
         let mut ran = false;
-        let r: Result<(), ServiceError> = ctx.dbal().transaction(|_| { ran = true; Ok(()) });
+        let r: Result<(), ServiceError> = ctx.dbal().transaction(|_| {
+            ran = true;
+            Ok(())
+        });
         assert!(r.unwrap_err().to_string().contains("mode B") && !ran);
     }
 }

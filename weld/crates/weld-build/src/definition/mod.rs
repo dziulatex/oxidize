@@ -1,6 +1,7 @@
 //! The container model compiler passes work on (Symfony's `ContainerBuilder` state:
 //! definitions, aliases, parameters), plus what the scanner learned about trait impls.
 
+pub mod generics;
 mod service;
 
 pub use service::*;
@@ -12,7 +13,9 @@ use std::collections::BTreeMap;
 pub enum TypeRef {
     /// A concrete type, as a canonical path (`crate::mailer::Mailer`) or an external path.
     Concrete(String),
-    /// `dyn Trait` (auto-trait bounds such as `Send + Sync` dropped), canonical trait path.
+    /// `dyn Trait` (auto-trait bounds such as `Send + Sync` dropped): the canonical trait
+    /// path with its canonical generic arguments (`crate::Handler<crate::shop::Order>`),
+    /// see [`generics`].
     Dyn(String),
 }
 
@@ -289,6 +292,8 @@ pub struct EnvLookup {
 /// `impl Trait for Type` found by the scanner, canonical paths.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TraitImpl {
+    /// Trait id with canonical generic arguments (`crate::Handler<crate::Order>`); impl
+    /// type parameters used as arguments are [`generics::WILDCARD`].
     pub trait_path: String,
     pub type_path: String,
     /// `None`: no `#[as_alias]`; `Some(None)`: default alias; `Some(Some(n))`: named alias.
@@ -306,7 +311,10 @@ pub struct ContainerDefinition {
     pub parameters: BTreeMap<String, ParamValue>,
     pub trait_impls: Vec<TraitImpl>,
     /// Trait path → tags added to every service implementing it (Symfony's
-    /// `registerForAutoconfiguration()` / `_instanceof`, `#[AutoconfigureTag]`).
+    /// `registerForAutoconfiguration()` / `_instanceof`, `#[AutoconfigureTag]`). A key
+    /// without generic arguments covers every instantiation of a generic trait (each
+    /// tag gets a [`generics::TYPE_ARGS_ATTR`] attribute); a key with arguments covers
+    /// that instantiation only.
     pub instanceof: BTreeMap<String, Vec<Tag>>,
     /// The build environment (`#[when(env = ..)]`), Symfony's `kernel.environment`.
     pub environment: String,
@@ -339,12 +347,13 @@ impl ContainerDefinition {
         }
     }
 
-    /// `crate::a::B` → `<crate_name>::a::B`; other paths unchanged.
+    /// `crate::a::B` → `<crate_name>::a::B`; other paths unchanged. Paths inside
+    /// generic arguments are converted too (`crate::H<crate::A>` → `app::H<app::A>`).
     pub fn public_id(&self, path: &str) -> String {
-        match path.strip_prefix("crate::") {
+        generics::map_paths(path, |p| match p.strip_prefix("crate::") {
             Some(rest) => format!("{}::{rest}", self.crate_name),
-            None => path.to_owned(),
-        }
+            None => p.to_owned(),
+        })
     }
 
     pub fn add(&mut self, def: Definition) {

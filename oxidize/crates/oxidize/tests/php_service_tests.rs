@@ -37,8 +37,16 @@ impl ServiceBackend for Recorder {
     fn has(&self, id: &str) -> bool {
         id == "App\\Repository\\SaleRepository"
     }
-    fn call(&self, id: &str, method: &str, args: Vec<Value>) -> Result<Value, oxidize::ServiceError> {
-        self.calls.lock().unwrap().push((id.into(), method.into(), args));
+    fn call(
+        &self,
+        id: &str,
+        method: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, oxidize::ServiceError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((id.into(), method.into(), args));
         Ok(match method {
             "findForReport" => json!([{"id": 1, "amount": 1.5}, {"id": 2, "amount": 2.0}]),
             "count" => json!(7),
@@ -52,11 +60,21 @@ fn proxy_maps_names_and_arguments() {
     let rec = Recorder::default();
     let ctx = Ctx::new(&rec);
     let repo: SaleRepositoryProxy = ctx.get().unwrap();
-    assert_eq!(repo.find_for_report("eu", 2).unwrap(), vec![Sale { id: 1, amount: 1.5 }, Sale { id: 2, amount: 2.0 }]);
+    assert_eq!(
+        repo.find_for_report("eu", 2).unwrap(),
+        vec![Sale { id: 1, amount: 1.5 }, Sale { id: 2, amount: 2.0 }]
+    );
     assert_eq!(repo.total().unwrap(), 7);
     repo.touch().unwrap();
     let calls = rec.calls.lock().unwrap();
-    assert_eq!(calls[0], ("App\\Repository\\SaleRepository".into(), "findForReport".into(), vec![json!("eu"), json!(2)]));
+    assert_eq!(
+        calls[0],
+        (
+            "App\\Repository\\SaleRepository".into(),
+            "findForReport".into(),
+            vec![json!("eu"), json!(2)]
+        )
+    );
     assert_eq!(calls[1].1, "count");
     assert_eq!((calls[2].1.as_str(), calls[2].2.len()), ("touch", 0));
 }
@@ -64,11 +82,20 @@ fn proxy_maps_names_and_arguments() {
 #[test]
 fn proxy_is_unavailable_when_service_is_not_exposed() {
     let ctx = Ctx::new(&NoServices);
-    assert!(matches!(ctx.get::<SaleRepositoryProxy>(), Err(ServiceError::NotFound(_))));
+    assert!(matches!(
+        ctx.get::<SaleRepositoryProxy>(),
+        Err(ServiceError::NotFound(_))
+    ));
 }
 
 #[test]
 fn proxy_in_a_route_handler() {
-    let req = Request { params: [("region".to_string(), "eu".to_string())].into(), ..Default::default() };
-    assert_eq!(dispatch("report", req, &Recorder::default()).unwrap().body, "3.5");
+    let req = Request {
+        params: [("region".to_string(), "eu".to_string())].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        dispatch("report", req, &Recorder::default()).unwrap().body,
+        "3.5"
+    );
 }

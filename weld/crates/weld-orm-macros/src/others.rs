@@ -9,10 +9,16 @@ use syn::{Data, DeriveInput, Error, Fields, ImplItem, ItemImpl, Lit, Result, Typ
 pub fn embeddable(input: DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
     let Data::Struct(s) = &input.data else {
-        return Err(Error::new_spanned(&input, "#[derive(Embeddable)] needs a struct"));
+        return Err(Error::new_spanned(
+            &input,
+            "#[derive(Embeddable)] needs a struct",
+        ));
     };
     let Fields::Named(fields) = &s.fields else {
-        return Err(Error::new_spanned(&input, "#[derive(Embeddable)] needs named fields"));
+        return Err(Error::new_spanned(
+            &input,
+            "#[derive(Embeddable)] needs named fields",
+        ));
     };
     let (mut metas, mut to, mut from, mut inits) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for f in &fields.named {
@@ -37,7 +43,12 @@ pub fn embeddable(input: DeriveInput) -> Result<TokenStream> {
             Some(n) => quote!(Some(#n)),
             None => quote!(None),
         };
-        let (length, precision, scale, unique) = (opt(attr.length), opt(attr.precision), opt(attr.scale), attr.unique);
+        let (length, precision, scale, unique) = (
+            opt(attr.length),
+            opt(attr.precision),
+            opt(attr.scale),
+            attr.unique,
+        );
         metas.push(quote! {{
             let mut f = ::weld_orm::metadata::FieldMapping::new(#field, #column, #dt);
             f.nullable = #nullable; f.length = #length; f.precision = #precision; f.scale = #scale; f.unique = #unique;
@@ -68,7 +79,10 @@ pub fn backed_enum(input: DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
     let name_str = name.to_string();
     let Data::Enum(e) = &input.data else {
-        return Err(Error::new_spanned(&input, "#[derive(BackedEnum)] needs an enum"));
+        return Err(Error::new_spanned(
+            &input,
+            "#[derive(BackedEnum)] needs an enum",
+        ));
     };
     let mut int_backed = false;
     if let Some(a) = find(&input.attrs, "backed_enum") {
@@ -97,7 +111,12 @@ pub fn backed_enum(input: DeriveInput) -> Result<TokenStream> {
                 _ => a.parse_args()?,
             },
             None if !int_backed => Lit::Str(syn::LitStr::new(&ident.to_string(), ident.span())),
-            None => return Err(Error::new_spanned(v, "int-backed variants need #[value(n)]")),
+            None => {
+                return Err(Error::new_spanned(
+                    v,
+                    "int-backed variants need #[value(n)]",
+                ))
+            }
         };
         let case = ident.to_string();
         match (&lit, int_backed) {
@@ -113,10 +132,19 @@ pub fn backed_enum(input: DeriveInput) -> Result<TokenStream> {
                 from.push(quote!(::weld_orm::Value::Int(#n) => Ok(#name::#ident),));
                 cases.push(quote!((#case, #s)));
             }
-            _ => return Err(Error::new_spanned(&lit, "value literal does not match the backing type")),
+            _ => {
+                return Err(Error::new_spanned(
+                    &lit,
+                    "value literal does not match the backing type",
+                ))
+            }
         }
     }
-    let dt = if int_backed { quote!(Integer) } else { quote!(String) };
+    let dt = if int_backed {
+        quote!(Integer)
+    } else {
+        quote!(String)
+    };
     Ok(quote! {
         impl #name {
             /// `(case name, backing value)` pairs, like PHP's `cases()`.
@@ -144,7 +172,12 @@ pub fn backed_enum(input: DeriveInput) -> Result<TokenStream> {
 pub fn repository(input: DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
     let entity: Type = find(&input.attrs, "repository")
-        .ok_or_else(|| Error::new_spanned(name, "#[derive(Repository)] needs #[repository(entity = Type)]"))?
+        .ok_or_else(|| {
+            Error::new_spanned(
+                name,
+                "#[derive(Repository)] needs #[repository(entity = Type)]",
+            )
+        })?
         .parse_args_with(|p: syn::parse::ParseStream| {
             let key: syn::Ident = p.parse()?;
             if key != "entity" {
@@ -154,13 +187,22 @@ pub fn repository(input: DeriveInput) -> Result<TokenStream> {
             p.parse()
         })?;
     let Data::Struct(s) = &input.data else {
-        return Err(Error::new_spanned(name, "#[derive(Repository)] needs a struct"));
+        return Err(Error::new_spanned(
+            name,
+            "#[derive(Repository)] needs a struct",
+        ));
     };
     let Fields::Unnamed(f) = &s.fields else {
-        return Err(Error::new_spanned(name, "expected a tuple struct: struct R(EntityRepository<Entity>);"));
+        return Err(Error::new_spanned(
+            name,
+            "expected a tuple struct: struct R(EntityRepository<Entity>);",
+        ));
     };
     if f.unnamed.len() != 1 {
-        return Err(Error::new_spanned(name, "expected exactly one field: EntityRepository<Entity>"));
+        return Err(Error::new_spanned(
+            name,
+            "expected exactly one field: EntityRepository<Entity>",
+        ));
     }
     Ok(quote! {
         impl ::weld_orm::Repository<#entity> for #name {
@@ -181,12 +223,20 @@ pub fn lifecycle_callbacks(mut item: ItemImpl) -> Result<TokenStream> {
     for it in &mut item.items {
         let ImplItem::Fn(f) = it else { continue };
         let ident = f.sig.ident.clone();
-        for (attr, list) in [("pre_persist", &mut pre_persist), ("pre_update", &mut pre_update), ("post_load", &mut post_load)] {
+        for (attr, list) in [
+            ("pre_persist", &mut pre_persist),
+            ("pre_update", &mut pre_update),
+            ("post_load", &mut post_load),
+        ] {
             if has(&f.attrs, attr) {
                 list.push(quote!(self.#ident();));
             }
         }
-        f.attrs.retain(|a| !["pre_persist", "pre_update", "post_load"].iter().any(|n| a.path().is_ident(n)));
+        f.attrs.retain(|a| {
+            !["pre_persist", "pre_update", "post_load"]
+                .iter()
+                .any(|n| a.path().is_ident(n))
+        });
     }
     Ok(quote! {
         #item

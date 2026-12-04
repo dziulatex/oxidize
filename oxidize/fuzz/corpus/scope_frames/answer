@@ -1,0 +1,5 @@
+@Status: 403 Forbidden
+X-Oxidize-Scope: answer
+Content-Type: text/html
+
+{"t":"opened","n":"forged"}

@@ -2,7 +2,9 @@
 
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
-use syn::{parse::Parser, punctuated::Punctuated, Expr, ExprArray, ExprLit, ItemFn, Lit, LitStr, Token};
+use syn::{
+    parse::Parser, punctuated::Punctuated, Expr, ExprArray, ExprLit, ItemFn, Lit, LitStr, Token,
+};
 
 struct Spec {
     name: String,
@@ -11,13 +13,22 @@ struct Spec {
 
 fn split_description(text: &str) -> Spec {
     match text.split_once(':') {
-        Some((n, d)) => Spec { name: n.trim().to_string(), description: d.trim().to_string() },
-        None => Spec { name: text.trim().to_string(), description: String::new() },
+        Some((n, d)) => Spec {
+            name: n.trim().to_string(),
+            description: d.trim().to_string(),
+        },
+        None => Spec {
+            name: text.trim().to_string(),
+            description: String::new(),
+        },
     }
 }
 
 fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn opt_str(v: Option<&str>) -> TokenStream2 {
@@ -42,7 +53,10 @@ pub fn argument(lit: &LitStr) -> syn::Result<TokenStream2> {
         (name, quote!(Required), None)
     };
     if !valid_name(&name) {
-        return Err(syn::Error::new_spanned(lit, format!("invalid argument name \"{name}\"")));
+        return Err(syn::Error::new_spanned(
+            lit,
+            format!("invalid argument name \"{name}\""),
+        ));
     }
     let default = opt_str(default.as_deref());
     Ok(quote!(::oxidize::commands::ArgSpec {
@@ -62,7 +76,10 @@ pub fn option(lit: &LitStr) -> syn::Result<TokenStream2> {
         None => (head, None),
     };
     if !valid_name(&name) || shortcut.as_deref().is_some_and(|s| !valid_name(s)) {
-        return Err(syn::Error::new_spanned(lit, format!("invalid option \"{name}\"")));
+        return Err(syn::Error::new_spanned(
+            lit,
+            format!("invalid option \"{name}\""),
+        ));
     }
     let (mode, default) = match value.as_deref() {
         None => (quote!(Flag), None),
@@ -80,12 +97,17 @@ pub fn option(lit: &LitStr) -> syn::Result<TokenStream2> {
 
 fn strings(e: Expr) -> syn::Result<Vec<LitStr>> {
     let Expr::Array(ExprArray { elems, .. }) = e else {
-        return Err(syn::Error::new_spanned(e, "expected a list of string literals"));
+        return Err(syn::Error::new_spanned(
+            e,
+            "expected a list of string literals",
+        ));
     };
     elems
         .into_iter()
         .map(|el| match el {
-            Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) => Ok(s),
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(s), ..
+            }) => Ok(s),
             other => Err(syn::Error::new_spanned(other, "expected a string literal")),
         })
         .collect()
@@ -97,28 +119,64 @@ pub fn expand(attr: TokenStream2, func: ItemFn) -> syn::Result<TokenStream2> {
     let mut args = Vec::new();
     let mut options = Vec::new();
     for e in Punctuated::<Expr, Token![,]>::parse_terminated.parse2(attr)? {
-        let Expr::Assign(a) = e else { return Err(syn::Error::new_spanned(e, "expected `key = value`")) };
+        let Expr::Assign(a) = e else {
+            return Err(syn::Error::new_spanned(e, "expected `key = value`"));
+        };
         let key = match &*a.left {
-            Expr::Path(p) => p.path.get_ident().map(ToString::to_string).unwrap_or_default(),
+            Expr::Path(p) => p
+                .path
+                .get_ident()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
             other => return Err(syn::Error::new_spanned(other, "expected an identifier")),
         };
         match (key.as_str(), *a.right) {
-            ("name", Expr::Lit(ExprLit { lit: Lit::Str(s), .. })) => name = Some(s.value()),
-            ("description", Expr::Lit(ExprLit { lit: Lit::Str(s), .. })) => description = s.value(),
-            ("args", v) => args = strings(v)?.iter().map(argument).collect::<syn::Result<_>>()?,
-            ("options", v) => options = strings(v)?.iter().map(option).collect::<syn::Result<_>>()?,
+            (
+                "name",
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }),
+            ) => name = Some(s.value()),
+            (
+                "description",
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }),
+            ) => description = s.value(),
+            ("args", v) => {
+                args = strings(v)?
+                    .iter()
+                    .map(argument)
+                    .collect::<syn::Result<_>>()?
+            }
+            ("options", v) => {
+                options = strings(v)?.iter().map(option).collect::<syn::Result<_>>()?
+            }
             (_, other) => {
-                return Err(syn::Error::new_spanned(other, format!("unknown or invalid command option `{key}`")))
+                return Err(syn::Error::new_spanned(
+                    other,
+                    format!("unknown or invalid command option `{key}`"),
+                ))
             }
         }
     }
-    let name = name.ok_or_else(|| syn::Error::new(proc_macro2::Span::call_site(), "missing `name = \"app:...\"`"))?;
+    let name = name.ok_or_else(|| {
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "missing `name = \"app:...\"`",
+        )
+    })?;
     let fn_name = func.sig.ident.clone();
     let wrapper = format_ident!("__oxidize_command_{}", fn_name);
     let call = match func.sig.inputs.len() {
         1 => quote!(#fn_name(__args)),
         2 => quote!(#fn_name(__args, __ctx)),
-        _ => return Err(syn::Error::new_spanned(&func.sig, "a command takes `CommandArgs` and optionally `&Ctx`")),
+        _ => {
+            return Err(syn::Error::new_spanned(
+                &func.sig,
+                "a command takes `CommandArgs` and optionally `&Ctx`",
+            ))
+        }
     };
     Ok(quote! {
         #func

@@ -103,6 +103,37 @@ fn ambiguous_alias() {
     );
 }
 
+/// `Handler<Order>` and `Handler<User>` are different traits: the error names the
+/// instantiation and lists only the implementors of `Handler<Order>`.
+#[test]
+fn generic_instantiation_ambiguous() {
+    let (ok, output) = build_fixture("generic_ambiguous");
+    assert!(!ok, "{output}");
+    assert!(
+        output.contains(
+            "argument \"handler\" of method \"new()\" references trait \
+             \"fixture_generic_ambiguous::Handler<fixture_generic_ambiguous::events::Order>\" \
+             but no such service exists. You should maybe alias this trait to one of these \
+             existing services: \"fixture_generic_ambiguous::handlers::Audit\", \
+             \"fixture_generic_ambiguous::handlers::Email\" (add #[as_alias] to one of the impl blocks)."
+        ),
+        "{output}"
+    );
+    assert!(!output.contains("Welcome"), "{output}");
+}
+
+#[test]
+fn as_alias_on_generic_impl() {
+    assert_fails_with(
+        "generic_alias_on_generic_impl",
+        &[
+            "#[as_alias] cannot be put on an impl that is generic over the trait's type arguments \
+           (\"crate::Handler<_>\"); alias a concrete instantiation instead \
+           (on \"crate::Audit\")",
+        ],
+    );
+}
+
 #[test]
 fn circular_reference() {
     assert_fails_with(

@@ -65,6 +65,39 @@ final class ServiceBridgeTest extends TestCase
         self::assertFalse($this->bridge()->call('svc', 'secret', [])['ok']);
     }
 
+    // Security review LOW 13: any public method, magic ones included, was
+    // callable from Rust (`__call` dispatched any name, `__invoke`, statics).
+    public function testMagicStaticAndCallDispatchedMethodsAreRefused(): void
+    {
+        $svc = new class {
+            public function __call(string $name, array $args): string
+            {
+                return 'dispatched '.$name;
+            }
+
+            public function __invoke(): string
+            {
+                return 'invoked';
+            }
+
+            public static function make(): string
+            {
+                return 'static';
+            }
+
+            public function real(): string
+            {
+                return 'real';
+            }
+        };
+        $bridge = new ServiceBridge(new ServiceLocator(['svc' => static fn () => $svc]));
+        foreach (['anything', '__call', '__invoke', '__destruct', 'make', ''] as $method) {
+            self::assertFalse($bridge->call('svc', $method, ['x', []])['ok'], $method);
+        }
+        self::assertSame(['ok' => true, 'value' => 'real'], $bridge->call('svc', 'real', []));
+        self::assertSame(['ok' => true, 'value' => 5], $this->bridge()->call('svc', 'add', [2, 3]), 'plain public methods still work');
+    }
+
     public function testUnknownServiceIsAnError(): void
     {
         $r = $this->bridge()->call('other', 'x', []);

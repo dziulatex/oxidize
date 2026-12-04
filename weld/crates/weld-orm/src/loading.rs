@@ -15,7 +15,11 @@ use std::collections::HashMap;
 const CHUNK: usize = 500;
 
 /// Loads `path` (dot-separated association names) for `items`.
-pub(crate) async fn load_path<T: Entity>(em: &EntityManager, items: &[Handle<T>], path: &str) -> Result<()> {
+pub(crate) async fn load_path<T: Entity>(
+    em: &EntityManager,
+    items: &[Handle<T>],
+    path: &str,
+) -> Result<()> {
     if items.is_empty() || path.is_empty() {
         return Ok(());
     }
@@ -27,7 +31,10 @@ pub(crate) async fn load_path<T: Entity>(em: &EntityManager, items: &[Handle<T>]
 }
 
 fn unknown<T: Entity>(field: &str) -> Error {
-    Error::Mapping(format!("{} has no association named '{field}'", T::metadata().name))
+    Error::Mapping(format!(
+        "{} has no association named '{field}'",
+        T::metadata().name
+    ))
 }
 
 /// Error for `eager_load` dispatch on an unknown name (used by generated code).
@@ -37,7 +44,10 @@ pub fn unknown_association<T: Entity>(field: &str) -> Error {
 
 fn dedupe<T: Entity>(handles: impl IntoIterator<Item = Handle<T>>) -> Vec<Handle<T>> {
     let mut seen = std::collections::HashSet::new();
-    handles.into_iter().filter(|h| seen.insert(addr(&h.obj()))).collect()
+    handles
+        .into_iter()
+        .filter(|h| seen.insert(addr(&h.obj())))
+        .collect()
 }
 
 fn unique_ids<T: Entity>(items: &[Handle<T>]) -> Vec<Value> {
@@ -116,15 +126,27 @@ pub async fn load_to_one<S: Entity, T: Entity>(
 
 /// The foreign-key column on `T` that points back to `S` through `mapped_by`.
 fn back_reference<S: Entity, T: Entity>(field: &str) -> Result<(usize, String)> {
-    let assoc = S::metadata().association(field).ok_or_else(|| unknown::<S>(field))?;
+    let assoc = S::metadata()
+        .association(field)
+        .ok_or_else(|| unknown::<S>(field))?;
     let mapped_by = assoc.mapped_by.as_deref().ok_or_else(|| {
         Error::Mapping(format!("{}#{field} has no mapped_by", S::metadata().name))
     })?;
     let t_meta = T::metadata();
-    let k = t_meta.associations.iter().position(|a| a.field == mapped_by).ok_or_else(|| unknown::<T>(mapped_by))?;
-    let col = T::columns().iter().position(|c| c.association == Some(k)).ok_or_else(|| {
-        Error::Mapping(format!("{}#{mapped_by} is not an owning to-one association", t_meta.name))
-    })?;
+    let k = t_meta
+        .associations
+        .iter()
+        .position(|a| a.field == mapped_by)
+        .ok_or_else(|| unknown::<T>(mapped_by))?;
+    let col = T::columns()
+        .iter()
+        .position(|c| c.association == Some(k))
+        .ok_or_else(|| {
+            Error::Mapping(format!(
+                "{}#{mapped_by} is not an owning to-one association",
+                t_meta.name
+            ))
+        })?;
     Ok((col, T::columns()[col].name.clone()))
 }
 
@@ -136,7 +158,9 @@ async fn fetch_children<S: Entity, T: Entity>(
 ) -> Result<(Vec<Handle<T>>, HashMap<String, Vec<Handle<T>>>)> {
     let (fk_index, fk_col) = back_reference::<S, T>(field)?;
     let fk_ty = T::columns()[fk_index].ty;
-    let assoc = S::metadata().association(field).ok_or_else(|| unknown::<S>(field))?;
+    let assoc = S::metadata()
+        .association(field)
+        .ok_or_else(|| unknown::<S>(field))?;
     let ids = unique_ids(items);
     let mut all = Vec::new();
     let mut groups: HashMap<String, Vec<Handle<T>>> = HashMap::new();
@@ -209,7 +233,9 @@ pub async fn load_many_to_many<S: Entity, T: Entity>(
     access: fn(&mut S) -> &mut Collection<T>,
     rest: Option<&str>,
 ) -> Result<()> {
-    let assoc = S::metadata().association(field).ok_or_else(|| unknown::<S>(field))?;
+    let assoc = S::metadata()
+        .association(field)
+        .ok_or_else(|| unknown::<S>(field))?;
     let (jt, own_col, other_col) = join_table_for(&S::metadata().name, assoc)?;
     let (t_id, _) = sql::id_column(T::metadata())?;
     let ids = unique_ids(items);
@@ -243,7 +269,10 @@ pub async fn load_many_to_many<S: Entity, T: Entity>(
         let keys: Vec<String> = children.iter().map(|c| c.id().key()).collect();
         access(&mut h.write()).set_loaded(children);
         if assoc.owning {
-            em.inner.uow.lock().set_collection_snapshot(addr(&h.obj()), field, keys);
+            em.inner
+                .uow
+                .lock()
+                .set_collection_snapshot(addr(&h.obj()), field, keys);
         }
     }
     if let Some(rest) = rest {

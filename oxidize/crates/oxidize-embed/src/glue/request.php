@@ -22,8 +22,19 @@ trait RequestGlue
             }
         }
         $class = 'Symfony\Component\HttpFoundation\Request';
+        // Request::create() parses the URI with parse_url(): `//evil/_oxidize/x`
+        // would become host "evil" and path "/_oxidize/x" (security review 2
+        // LOW 3). php-fpm keeps such a REQUEST_URI as the path, so parse a
+        // single-slash form and give Symfony the raw REQUEST_URI, as php-fpm
+        // would (read lazily: nothing has computed the path yet).
+        $uri = (string) $m['uri'];
+        $parsable = (string) preg_replace('#^/{2,}#', '/', $uri);
+        $request = $class::create($parsable, $m['method'], $parameters, $cookies, $files, $server, $body);
+        if ($parsable !== $uri) {
+            $request->server->set('REQUEST_URI', $uri);
+        }
 
-        return $class::create($m['uri'], $m['method'], $parameters, $cookies, $files, $server, $body);
+        return $request;
     }
 
     /**
@@ -40,6 +51,10 @@ trait RequestGlue
         $fields = $files = [];
         $pairs = $filePairs = [];
         $uploaded = [];
+        // PHP's own limits, as its multipart parser applies them.
+        $maxFiles = filter_var(\ini_get('file_uploads'), \FILTER_VALIDATE_BOOL) ? (int) \ini_get('max_file_uploads') : 0;
+        $maxSize = self::iniBytes((string) \ini_get('upload_max_filesize'));
+        $fileParts = 0;
         foreach (explode('--'.$b[1], $body) as $part) {
             if ('' === trim($part) || str_starts_with($part, '--')) {
                 continue;
@@ -64,12 +79,19 @@ trait RequestGlue
                 continue;
             }
             if (preg_match('/\bfilename="([^"]*)"/i', $disposition, $f)) {
-                $path = tempnam(sys_get_temp_dir(), 'oxu');
-                file_put_contents($path, $content);
-                $this->uploads[] = $path;
-                $uploaded[] = new \Symfony\Component\HttpFoundation\File\UploadedFile(
-                    $path, $f[1], $headers['content-type'] ?? 'application/octet-stream', \UPLOAD_ERR_OK, true,
-                );
+                if (++$fileParts > $maxFiles) {
+                    continue; // max_file_uploads: later files are ignored, as by PHP
+                }
+                $type = $headers['content-type'] ?? 'application/octet-stream';
+                if ($maxSize > 0 && \strlen($content) > $maxSize) {
+                    // upload_max_filesize: an error entry and no temp file, as by PHP.
+                    $uploaded[] = new \Symfony\Component\HttpFoundation\File\UploadedFile('', $f[1], $type, \UPLOAD_ERR_INI_SIZE, true);
+                } else {
+                    $path = tempnam(sys_get_temp_dir(), 'oxu');
+                    file_put_contents($path, $content);
+                    $this->uploads[] = $path;
+                    $uploaded[] = new \Symfony\Component\HttpFoundation\File\UploadedFile($path, $f[1], $type, \UPLOAD_ERR_OK, true);
+                }
                 $filePairs[] = rawurlencode($n[1]).'='.(\count($uploaded) - 1);
             } else {
                 $pairs[] = rawurlencode($n[1]).'='.rawurlencode($content);
@@ -85,11 +107,26 @@ trait RequestGlue
         return [$fields, $files];
     }
 
+    /** An ini size (`2M`, `512K`, `1G`, `100`) in bytes. */
+    private static function iniBytes(string $value): int
+    {
+        $value = trim($value);
+        $n = (int) $value;
+
+        return match (strtolower(substr($value, -1))) {
+            'g' => $n * 1024 ** 3,
+            'm' => $n * 1024 ** 2,
+            'k' => $n * 1024,
+            default => $n,
+        };
+    }
+
     /** @return array{0: array<string, mixed>, 1: array<string, string>} */
     private function server(array $m): array
     {
         $server = [
             'REMOTE_ADDR' => $m['remote_addr'],
+            'REMOTE_PORT' => (int) ($m['remote_port'] ?? 0),
             'SERVER_PROTOCOL' => 'HTTP/1.1',
             'REQUEST_TIME' => time(),
             'REQUEST_TIME_FLOAT' => microtime(true),

@@ -120,7 +120,12 @@ impl ZvalBuilder {
         let key = self.spare.pop().unwrap_or_default();
         // The hint is already capped by the serializer.
         let size = u32::try_from(len_hint).unwrap_or(u32::MAX).max(8);
-        self.stack.push(Frame { ht: ZendHashTable::with_capacity(size), map, key, pending: Pending::None });
+        self.stack.push(Frame {
+            ht: ZendHashTable::with_capacity(size),
+            map,
+            key,
+            pending: Pending::None,
+        });
     }
 }
 
@@ -172,7 +177,10 @@ impl Builder for ZvalBuilder {
         let i = match self.fields.iter().position(same) {
             Some(i) => i,
             None if self.fields.len() < MAX_FIELDS => {
-                self.fields.push(Field { name: k, key: field_key(k) });
+                self.fields.push(Field {
+                    name: k,
+                    key: field_key(k),
+                });
                 self.fields.len() - 1
             }
             None => return self.key(k),
@@ -210,7 +218,9 @@ impl ZvalSink {
 
 impl ResultSink for ZvalSink {
     fn put(&mut self, value: &dyn erased_serde::Serialize) -> Result<(), String> {
-        value.serialize(BuilderSerializer(&mut self.0)).map_err(|e| format!("result encoding failed: {e}"))
+        value
+            .serialize(BuilderSerializer(&mut self.0))
+            .map_err(|e| format!("result encoding failed: {e}"))
     }
 
     fn builder(&mut self) -> Option<&mut dyn Builder> {

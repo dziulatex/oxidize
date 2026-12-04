@@ -4,15 +4,11 @@ Deferred work, with the reason it is deferred. Done items live in the git log.
 
 ## Oxidize
 
-- Nothing deferred right now; see "Limits" in `oxidize/README.md` for known gaps.
+- Nothing deferred right now; see [Limits and edge cases](oxidize/limits-and-edge-cases.md) for known gaps.
 
 ## Weld
 
-- **Autowiring by generic arguments**: `dyn Handler<A>` and `dyn Handler<B>`
-  are one trait to Weld (matched by path; see "Known limitations" in
-  `weld/README.md`). Needs trait ids that carry canonical type arguments through
-  aliases, autoconfiguration and tags; no Symfony counterpart, so it waits for a
-  real use case.
+- Nothing deferred right now; see [Known limitations](weld/limitations.md).
 
 ## Naming and publishing
 

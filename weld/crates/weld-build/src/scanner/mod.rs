@@ -189,6 +189,16 @@ fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// A type written with absolute paths (a bundle's `x::Handler<x::Event>`) in the
+/// canonical text the scanner produces; `None` if it does not parse.
+pub(crate) fn canonical_type(text: &str) -> Option<String> {
+    let ty: syn::Type = syn::parse_str(text).ok()?;
+    Some(args::type_text(
+        &ModuleScope::new(vec!["crate".into()]),
+        &ty,
+    ))
+}
+
 /// Merges a scan into the container: one definition per service type.
 pub fn register(
     result: ScanResult,

@@ -116,9 +116,53 @@ final class Worker
         } finally {
             $this->request = $this->response = null;
             try {
+                $this->rollbackOpenTransactions();
+            } catch (\Throwable $e) {
+                error_log('oxidize-embed: rolling back open transactions failed: '.$e->getMessage());
+            }
+            try {
                 $this->resetRequestState();
             } catch (\Throwable $e) {
                 error_log('oxidize-embed: resetting the request state failed: '.$e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * Rolls back every DBAL transaction the request left open (a handler that
+     * panicked, hit OXIDIZE_SCOPE_MAX_MS or returned without commit). The
+     * kernel stays booted and DoctrineBundle's reset only clears the entity
+     * managers, so the connection, with its transaction, would otherwise
+     * serve the next request on this thread: another user would see these
+     * uncommitted rows and nest its own transaction inside (php-fpm ends the
+     * process request, which closes the connection, so it never needed this).
+     */
+    private function rollbackOpenTransactions(): void
+    {
+        $container = $this->kernel?->getContainer();
+        if (null === $container || !$container->has('doctrine')) {
+            return;
+        }
+        foreach ($container->get('doctrine')->getConnectionNames() as $name => $id) {
+            if (!$container->initialized($id)) {
+                continue; // never used by this request
+            }
+            $connection = $container->get($id);
+            $levels = 0;
+            try {
+                while ($connection->isTransactionActive()) {
+                    $connection->rollBack();
+                    ++$levels;
+                }
+            } catch (\Throwable $e) {
+                // The connection is unusable: drop it, the next request reconnects.
+                $connection->close();
+                error_log(\sprintf('oxidize-embed: rolling back the open transaction of DBAL connection "%s" failed (%s); connection closed', $name, $e->getMessage()));
+
+                continue;
+            }
+            if ($levels > 0) {
+                error_log(\sprintf('oxidize-embed: the request left %d transaction level(s) open on DBAL connection "%s": rolled back', $levels, $name));
             }
         }
     }
@@ -141,6 +185,14 @@ final class Worker
     {
         if ('reset_services' === $p['op']) {
             return $this->resetServices();
+        }
+        if ('access_map' === $p['op']) {
+            // The access_control rules for the mode B server (bundle's AccessMapExporter).
+            $container = $this->kernel?->getContainer();
+
+            return null !== $container && $container->has('oxidize.access_map')
+                ? ['ok' => true, 'value' => $container->get('oxidize.access_map')->export()]
+                : ['ok' => false, 'error' => 'no public "oxidize.access_map" service (is OxidizeBundle up to date?)'];
         }
         if (null === $this->bridge) {
             return ['ok' => false, 'error' => 'Oxidize ServiceBridge not found: the container has no public "oxidize.service_bridge" (is OxidizeBundle enabled and up to date?)'];

@@ -20,7 +20,7 @@ use chrono::{TimeDelta, Utc};
 use indexmap::IndexMap;
 use sqlx::postgres::PgPool;
 use sqlx::sqlite::SqlitePool;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 
 use super::dsn::{parse_bool, parse_int, Dsn};
 use super::{Receiver, Sender, Transport};
@@ -68,7 +68,12 @@ impl DoctrineOptions {
         // PostgreSqlConnection's LISTEN/NOTIFY options are accepted and ignored: the Rust
         // worker polls (it still sends the NOTIFY PHP workers wait for).
         const PG_ONLY: &[&str] = &["use_notify", "check_delayed_interval", "get_notify_timeout"];
-        let known = ["table_name", "queue_name", "redeliver_timeout", "auto_setup"];
+        let known = [
+            "table_name",
+            "queue_name",
+            "redeliver_timeout",
+            "auto_setup",
+        ];
         for k in dsn.options.keys().chain(extra.keys()) {
             if !known.contains(&k.as_str()) && !PG_ONLY.contains(&k.as_str()) {
                 return Err(MessengerError::config(format!(
@@ -90,11 +95,25 @@ impl DoctrineOptions {
         if let Some(v) = dsn.option("auto_setup", extra) {
             o.auto_setup = parse_bool("auto_setup", v)?;
         }
-        if !o.table_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
-            return Err(MessengerError::config(format!("Invalid table name \"{}\".", o.table_name)));
-        }
+        check_table_name(&o.table_name)?;
         Ok(o)
     }
+}
+
+/// The table name is the only piece of SQL text this transport takes from
+/// configuration (every value is a bound parameter), so it is restricted to an
+/// identifier: that is what makes the `AssertSqlSafe` wrappers below sound.
+fn check_table_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        return Err(MessengerError::config(format!(
+            "Invalid table name \"{name}\"."
+        )));
+    }
+    Ok(())
 }
 
 /// The Doctrine transport on SQLite or PostgreSQL.
@@ -107,13 +126,23 @@ pub struct DoctrineTransport {
 
 impl DoctrineTransport {
     /// From a `doctrine://<connection>?...` DSN and the connection's database URL.
-    pub fn from_dsn(dsn: &Dsn, extra: &BTreeMap<String, String>, url: &str, serializer: Arc<dyn Serializer>) -> Result<Self> {
+    pub fn from_dsn(
+        dsn: &Dsn,
+        extra: &BTreeMap<String, String>,
+        url: &str,
+        serializer: Arc<dyn Serializer>,
+    ) -> Result<Self> {
         let options = DoctrineOptions::from_dsn(dsn, extra)?;
         Ok(Self::new(connect_lazy(url)?, options, serializer))
     }
 
     /// From a database URL (DBAL or sqlx flavour) and options.
-    pub fn from_url(url: &str, options: DoctrineOptions, serializer: Arc<dyn Serializer>) -> Result<Self> {
+    pub fn from_url(
+        url: &str,
+        options: DoctrineOptions,
+        serializer: Arc<dyn Serializer>,
+    ) -> Result<Self> {
+        check_table_name(&options.table_name)?;
         Ok(Self::new(connect_lazy(url)?, options, serializer))
     }
 
@@ -151,9 +180,15 @@ impl DoctrineTransport {
                      created_at DATETIME NOT NULL, available_at DATETIME NOT NULL, \
                      delivered_at DATETIME DEFAULT NULL)"
                 );
-                sqlx::query(&create).execute(p).await.map_err(db)?;
+                sqlx::query(AssertSqlSafe(create))
+                    .execute(p)
+                    .await
+                    .map_err(db)?;
                 let idx = format!("CREATE INDEX IF NOT EXISTS {index} ON {t} (queue_name, available_at, delivered_at, id)");
-                sqlx::query(&idx).execute(p).await.map_err(db)?;
+                sqlx::query(AssertSqlSafe(idx))
+                    .execute(p)
+                    .await
+                    .map_err(db)?;
             }
             Pool::Postgres(p) => {
                 // checked first: IF NOT EXISTS would log a NOTICE on every start
@@ -173,11 +208,17 @@ impl DoctrineTransport {
                          available_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL, \
                          delivered_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL, PRIMARY KEY (id))"
                     );
-                    sqlx::query(&create).execute(p).await.map_err(db)?;
+                    sqlx::query(AssertSqlSafe(create))
+                        .execute(p)
+                        .await
+                        .map_err(db)?;
                 }
                 if !exists(index.to_lowercase()).await? {
                     let idx = format!("CREATE INDEX IF NOT EXISTS {index} ON {t} (queue_name, available_at, delivered_at, id)");
-                    sqlx::query(&idx).execute(p).await.map_err(db)?;
+                    sqlx::query(AssertSqlSafe(idx))
+                        .execute(p)
+                        .await
+                        .map_err(db)?;
                 }
             }
         }
@@ -197,7 +238,7 @@ impl DoctrineTransport {
         );
         match &self.pool {
             Pool::Sqlite(p) => {
-                let r = sqlx::query(&sql)
+                let r = sqlx::query(AssertSqlSafe(sql))
                     .bind(&encoded.body)
                     .bind(&headers)
                     .bind(&self.options.queue_name)
@@ -210,7 +251,7 @@ impl DoctrineTransport {
             }
             Pool::Postgres(p) => {
                 let mut tx = p.begin().await.map_err(db)?;
-                let row = sqlx::query(&format!("{sql} RETURNING id"))
+                let row = sqlx::query(AssertSqlSafe(format!("{sql} RETURNING id")))
                     .bind(&encoded.body)
                     .bind(&headers)
                     .bind(&self.options.queue_name)
@@ -246,7 +287,7 @@ impl DoctrineTransport {
         let (id, body, headers): (i64, String, String) = match &self.pool {
             Pool::Sqlite(p) => {
                 let mut tx = p.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-                let row = sqlx::query(&select)
+                let row = sqlx::query(AssertSqlSafe(select))
                     .bind(&self.options.queue_name)
                     .bind(fmt(redeliver_limit))
                     .bind(fmt(now))
@@ -258,13 +299,18 @@ impl DoctrineTransport {
                     return Ok(None);
                 };
                 let id: i64 = row.get(0);
-                sqlx::query(&update).bind(fmt(now)).bind(id).execute(&mut *tx).await.map_err(db)?;
+                sqlx::query(AssertSqlSafe(update))
+                    .bind(fmt(now))
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
                 tx.commit().await.map_err(db)?;
                 (id, row.get(1), row.get(2))
             }
             Pool::Postgres(p) => {
                 let mut tx = p.begin().await.map_err(db)?;
-                let row = sqlx::query(&format!("{select} FOR UPDATE SKIP LOCKED"))
+                let row = sqlx::query(AssertSqlSafe(format!("{select} FOR UPDATE SKIP LOCKED")))
                     .bind(&self.options.queue_name)
                     .bind(redeliver_limit)
                     .bind(now)
@@ -276,13 +322,19 @@ impl DoctrineTransport {
                     return Ok(None);
                 };
                 let id: i64 = row.get(0);
-                sqlx::query(&update).bind(now).bind(id).execute(&mut *tx).await.map_err(db)?;
+                sqlx::query(AssertSqlSafe(update))
+                    .bind(now)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
                 tx.commit().await.map_err(db)?;
                 (id, row.get(1), row.get(2))
             }
         };
-        let headers: IndexMap<String, String> = serde_json::from_str(&headers)
-            .map_err(|e| MessengerError::Decoding(format!("invalid headers of message {id}: {e}")))?;
+        let headers: IndexMap<String, String> = serde_json::from_str(&headers).map_err(|e| {
+            MessengerError::Decoding(format!("invalid headers of message {id}: {e}"))
+        })?;
         Ok(Some((id, EncodedEnvelope { body, headers })))
     }
 
@@ -290,16 +342,26 @@ impl DoctrineTransport {
     pub async fn delete(&self, id: i64) -> Result<bool> {
         let sql = format!("DELETE FROM {} WHERE id = $1", self.options.table_name);
         let n = match &self.pool {
-            Pool::Sqlite(p) => sqlx::query(&sql).bind(id).execute(p).await.map_err(db)?.rows_affected(),
-            Pool::Postgres(p) => sqlx::query(&sql).bind(id).execute(p).await.map_err(db)?.rows_affected(),
+            Pool::Sqlite(p) => sqlx::query(AssertSqlSafe(sql))
+                .bind(id)
+                .execute(p)
+                .await
+                .map_err(db)?
+                .rows_affected(),
+            Pool::Postgres(p) => sqlx::query(AssertSqlSafe(sql))
+                .bind(id)
+                .execute(p)
+                .await
+                .map_err(db)?
+                .rows_affected(),
         };
         Ok(n > 0)
     }
 
     fn received_id(envelope: &Envelope) -> Result<i64> {
-        let stamp = envelope
-            .last::<DoctrineReceivedStamp>()
-            .ok_or_else(|| MessengerError::transport("No DoctrineReceivedStamp found on the Envelope."))?;
+        let stamp = envelope.last::<DoctrineReceivedStamp>().ok_or_else(|| {
+            MessengerError::transport("No DoctrineReceivedStamp found on the Envelope.")
+        })?;
         stamp.id.parse().map_err(MessengerError::transport)
     }
 }
@@ -308,10 +370,14 @@ impl DoctrineTransport {
 impl Sender for DoctrineTransport {
     async fn send(&self, envelope: Envelope) -> Result<Envelope> {
         let encoded = self.serializer.encode(&envelope)?;
-        let delay = envelope.last::<crate::stamps::DelayStamp>().map_or(0, |d| d.delay);
+        let delay = envelope
+            .last::<crate::stamps::DelayStamp>()
+            .map_or(0, |d| d.delay);
         let id = self.insert(&encoded, delay).await?;
         // PHP returns lastInsertId() as a string
-        Ok(envelope.with(TransportMessageIdStamp { id: id.to_string().into() }))
+        Ok(envelope.with(TransportMessageIdStamp {
+            id: id.to_string().into(),
+        }))
     }
 }
 
@@ -352,14 +418,14 @@ impl Receiver for DoctrineTransport {
             self.options.table_name
         );
         let n: i64 = match &self.pool {
-            Pool::Sqlite(p) => sqlx::query_scalar(&sql)
+            Pool::Sqlite(p) => sqlx::query_scalar(AssertSqlSafe(sql))
                 .bind(&self.options.queue_name)
                 .bind(fmt(limit))
                 .bind(fmt(now))
                 .fetch_one(p)
                 .await
                 .map_err(db)?,
-            Pool::Postgres(p) => sqlx::query_scalar(&sql)
+            Pool::Postgres(p) => sqlx::query_scalar(AssertSqlSafe(sql))
                 .bind(&self.options.queue_name)
                 .bind(limit)
                 .bind(now)
@@ -386,12 +452,38 @@ mod tests {
 
     #[test]
     fn options_reject_unknown_keys() {
-        let d = Dsn::parse("doctrine://default?queue_name=q&redeliver_timeout=5&auto_setup=false").unwrap();
+        let d = Dsn::parse("doctrine://default?queue_name=q&redeliver_timeout=5&auto_setup=false")
+            .unwrap();
         let o = DoctrineOptions::from_dsn(&d, &BTreeMap::new()).unwrap();
-        assert_eq!((o.queue_name.as_str(), o.redeliver_timeout, o.auto_setup), ("q", 5, false));
+        assert_eq!(
+            (o.queue_name.as_str(), o.redeliver_timeout, o.auto_setup),
+            ("q", 5, false)
+        );
         let d = Dsn::parse("doctrine://default?bogus=1").unwrap();
         assert!(DoctrineOptions::from_dsn(&d, &BTreeMap::new()).is_err());
         let d = Dsn::parse("doctrine://default?table_name=x;drop").unwrap();
         assert!(DoctrineOptions::from_dsn(&d, &BTreeMap::new()).is_err());
+    }
+
+    /// The table name is spliced into SQL text (sqlx `AssertSqlSafe`), so options
+    /// built in code are checked like the DSN ones.
+    #[tokio::test]
+    async fn from_url_rejects_a_table_name_that_is_not_an_identifier() {
+        let serializer = Arc::new(crate::serializer::SymfonySerializer::default());
+        for bad in ["x;drop table y", "", "a b", "t--"] {
+            let o = DoctrineOptions {
+                table_name: bad.into(),
+                ..DoctrineOptions::default()
+            };
+            assert!(
+                DoctrineTransport::from_url("sqlite::memory:", o, serializer.clone()).is_err(),
+                "{bad:?}"
+            );
+        }
+        let o = DoctrineOptions {
+            table_name: "public.messenger_messages".into(),
+            ..DoctrineOptions::default()
+        };
+        assert!(DoctrineTransport::from_url("sqlite::memory:", o, serializer).is_ok());
     }
 }

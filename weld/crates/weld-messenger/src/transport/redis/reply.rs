@@ -33,7 +33,10 @@ pub(crate) fn kv(v: &Value) -> BTreeMap<String, &Value> {
             .chunks(2)
             .filter_map(|c| Some((string(c.first()?)?, c.get(1)?)))
             .collect(),
-        Value::Map(pairs) => pairs.iter().filter_map(|(k, v)| Some((string(k)?, v))).collect(),
+        Value::Map(pairs) => pairs
+            .iter()
+            .filter_map(|(k, v)| Some((string(k)?, v)))
+            .collect(),
         _ => BTreeMap::new(),
     }
 }
@@ -41,18 +44,28 @@ pub(crate) fn kv(v: &Value) -> BTreeMap<String, &Value> {
 /// The first entry of an XREADGROUP reply: `(id, Some(message field) | None if deleted)`.
 pub(crate) fn first_entry(reply: &Value) -> Option<(String, Option<Vec<u8>>)> {
     let streams: Vec<&Value> = match reply {
-        Value::Array(s) => s.iter().filter_map(|s| match s {
-            Value::Array(pair) => pair.get(1),
-            _ => None,
-        }).collect(),
+        Value::Array(s) => s
+            .iter()
+            .filter_map(|s| match s {
+                Value::Array(pair) => pair.get(1),
+                _ => None,
+            })
+            .collect(),
         Value::Map(m) => m.iter().map(|(_, v)| v).collect(),
         _ => return None,
     };
-    let Value::Array(entries) = streams.first()? else { return None };
-    let Value::Array(entry) = entries.first()? else { return None };
+    let Value::Array(entries) = streams.first()? else {
+        return None;
+    };
+    let Value::Array(entry) = entries.first()? else {
+        return None;
+    };
     let id = string(entry.first()?)?;
     let data = match entry.get(1) {
-        Some(fields @ (Value::Array(_) | Value::Map(_))) => kv(fields).get("message").and_then(|v| bytes(v)).map(<[u8]>::to_vec),
+        Some(fields @ (Value::Array(_) | Value::Map(_))) => kv(fields)
+            .get("message")
+            .and_then(|v| bytes(v))
+            .map(<[u8]>::to_vec),
         _ => None,
     };
     Some((id, data))
@@ -62,9 +75,17 @@ pub(crate) fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     data.chunks(3)
         .flat_map(|c| {
-            let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+            let n = (c[0] as u32) << 16
+                | (*c.get(1).unwrap_or(&0) as u32) << 8
+                | *c.get(2).unwrap_or(&0) as u32;
             let len = c.len() + 1;
-            (0..4).map(move |i| if i < len { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' })
+            (0..4).map(move |i| {
+                if i < len {
+                    T[(n >> (18 - 6 * i) & 63) as usize] as char
+                } else {
+                    '='
+                }
+            })
         })
         .collect()
 }
@@ -89,10 +110,19 @@ mod tests {
         let b = |s: &str| Value::BulkString(s.as_bytes().to_vec());
         let reply = Value::Array(vec![Value::Array(vec![
             b("orders"),
-            Value::Array(vec![Value::Array(vec![b("1-0"), Value::Array(vec![b("message"), b("{}")])])]),
+            Value::Array(vec![Value::Array(vec![
+                b("1-0"),
+                Value::Array(vec![b("message"), b("{}")]),
+            ])]),
         ])]);
-        assert_eq!(first_entry(&reply), Some(("1-0".into(), Some(b"{}".to_vec()))));
-        let deleted = Value::Array(vec![Value::Array(vec![b("orders"), Value::Array(vec![Value::Array(vec![b("2-0"), Value::Nil])])])]);
+        assert_eq!(
+            first_entry(&reply),
+            Some(("1-0".into(), Some(b"{}".to_vec())))
+        );
+        let deleted = Value::Array(vec![Value::Array(vec![
+            b("orders"),
+            Value::Array(vec![Value::Array(vec![b("2-0"), Value::Nil])]),
+        ])]);
         assert_eq!(first_entry(&deleted), Some(("2-0".into(), None)));
         assert_eq!(first_entry(&Value::Nil), None);
     }

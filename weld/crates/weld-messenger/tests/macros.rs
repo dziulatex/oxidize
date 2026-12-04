@@ -46,12 +46,21 @@ impl Multi {
 
 #[test]
 fn message_maps_php_class_and_registers_a_decoder() {
-    assert_eq!(<OrderPlaced as Message>::PHP_CLASS, "App\\Message\\Interop\\OrderPlaced");
+    assert_eq!(
+        <OrderPlaced as Message>::PHP_CLASS,
+        "App\\Message\\Interop\\OrderPlaced"
+    );
     let r = MessageRegistry::from_inventory();
-    for c in ["App\\Message\\Interop\\OrderPlaced", "App\\Message\\Interop\\InvoiceRequested", "App\\Message\\Interop\\FailingTask"] {
+    for c in [
+        "App\\Message\\Interop\\OrderPlaced",
+        "App\\Message\\Interop\\InvoiceRequested",
+        "App\\Message\\Interop\\FailingTask",
+    ] {
         assert!(r.contains(c), "{c}");
     }
-    let m = r.decode("App\\Message\\Interop\\FailingTask", r#"{"id":"f"}"#).unwrap();
+    let m = r
+        .decode("App\\Message\\Interop\\FailingTask", r#"{"id":"f"}"#)
+        .unwrap();
     assert_eq!(m.as_any().downcast_ref::<FailingTask>().unwrap().id, "f");
 }
 
@@ -60,37 +69,75 @@ fn free_functions_are_collected_from_the_inventory() {
     let l = HandlersLocator::from_inventory();
     let names: Vec<&str> = l.all().iter().map(|d| d.name.as_str()).collect();
     assert!(names.contains(&"macros::on_order"), "{names:?}");
-    let d = l.all().iter().find(|d| d.name == "macros::on_order").unwrap();
-    assert_eq!((d.priority, d.handles), (5, "App\\Message\\Interop\\OrderPlaced"));
-    let d = l.all().iter().find(|d| d.name == "macros::on_invoice_sync").unwrap();
+    let d = l
+        .all()
+        .iter()
+        .find(|d| d.name == "macros::on_order")
+        .unwrap();
+    assert_eq!(
+        (d.priority, d.handles),
+        (5, "App\\Message\\Interop\\OrderPlaced")
+    );
+    let d = l
+        .all()
+        .iter()
+        .find(|d| d.name == "macros::on_invoice_sync")
+        .unwrap();
     assert_eq!(d.from_transport.as_deref(), Some("invoices"));
 }
 
 #[tokio::test]
 async fn generated_handlers_run() {
     let l = HandlersLocator::from_inventory();
-    let d = l.all().iter().find(|d| d.name == "macros::on_order").unwrap();
-    assert_eq!(d.handler.call(&Envelope::new(order("o"))).await.unwrap(), 4250);
+    let d = l
+        .all()
+        .iter()
+        .find(|d| d.name == "macros::on_order")
+        .unwrap();
+    assert_eq!(
+        d.handler.call(&Envelope::new(order("o"))).await.unwrap(),
+        4250
+    );
 
-    let d = l.all().iter().find(|d| d.name == "macros::on_invoice_sync").unwrap();
-    let env = Envelope::new(InvoiceRequested { order_id: "o".into(), total_cents: 1, currency: "EUR".into() })
-        .with(RedeliveryStamp::new(2));
+    let d = l
+        .all()
+        .iter()
+        .find(|d| d.name == "macros::on_invoice_sync")
+        .unwrap();
+    let env = Envelope::new(InvoiceRequested {
+        order_id: "o".into(),
+        total_cents: 1,
+        currency: "EUR".into(),
+    })
+    .with(RedeliveryStamp::new(2));
     assert_eq!(d.handler.call(&env).await.unwrap(), "o retry 2");
 }
 
 #[tokio::test]
 async fn impl_blocks_provide_handlers_with_their_state() {
-    let g: Arc<dyn HandlerProvider> = Arc::new(Greeter { prefix: "hello".into() });
+    let g: Arc<dyn HandlerProvider> = Arc::new(Greeter {
+        prefix: "hello".into(),
+    });
     let ds = g.message_handlers();
     assert_eq!(ds.len(), 1);
     assert!(ds[0].name.ends_with("Greeter::__invoke"), "{}", ds[0].name);
-    assert_eq!(ds[0].handler.call(&Envelope::new(order("o-9"))).await.unwrap(), "hello o-9");
+    assert_eq!(
+        ds[0]
+            .handler
+            .call(&Envelope::new(order("o-9")))
+            .await
+            .unwrap(),
+        "hello o-9"
+    );
 
     let ds = Arc::new(Multi).message_handlers();
     assert_eq!(ds.len(), 2);
     assert!(ds.iter().all(|d| d.bus.as_deref() == Some("command.bus")));
     let task = ds.iter().find(|d| d.name.ends_with("::on_task")).unwrap();
-    assert_eq!((task.priority, task.from_transport.as_deref()), (3, Some("tasks")));
+    assert_eq!(
+        (task.priority, task.from_transport.as_deref()),
+        (3, Some("tasks"))
+    );
     let env = Envelope::new(FailingTask { id: "t".into() }).with(RedeliveryStamp::new(4));
     assert_eq!(task.handler.call(&env).await.unwrap(), 4);
 }
@@ -98,7 +145,9 @@ async fn impl_blocks_provide_handlers_with_their_state() {
 #[tokio::test]
 async fn providers_feed_the_bus() {
     let m = Messenger::builder()
-        .handlers(HandlersLocator::new().with_providers([Arc::new(Greeter { prefix: "hi".into() }) as Arc<dyn HandlerProvider>]))
+        .handlers(HandlersLocator::new().with_providers([Arc::new(Greeter {
+            prefix: "hi".into(),
+        }) as Arc<dyn HandlerProvider>]))
         .build()
         .unwrap();
     let env = m.dispatch(order("o-1"), vec![]).await.unwrap();
@@ -117,6 +166,13 @@ async fn std_errors_convert_with_their_type_name() {
         .find(|d| d.name.ends_with("io_fails"))
         .cloned()
         .unwrap();
-    let e = d.handler.call(&Envelope::new(FailingTask { id: "x".into() })).await.unwrap_err();
-    assert_eq!((e.class.as_str(), e.message.as_str()), ("std::io::error::Error", "disk full"));
+    let e = d
+        .handler
+        .call(&Envelope::new(FailingTask { id: "x".into() }))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.class.as_str(), e.message.as_str()),
+        ("std::io::error::Error", "disk full")
+    );
 }

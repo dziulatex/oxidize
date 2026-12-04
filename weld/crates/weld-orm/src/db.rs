@@ -5,8 +5,10 @@ use crate::platform::{decode_pg, decode_sqlite, Backend};
 use crate::types::{DoctrineType, Value};
 use sea_query::{PostgresQueryBuilder, QueryStatementWriter, SqliteQueryBuilder, Value as Sv};
 use sqlx::postgres::{PgArguments, PgPool, PgPoolOptions, PgRow};
-use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
-use sqlx::{Arguments, Postgres, Sqlite, Transaction};
+use sqlx::sqlite::{
+    SqliteArguments, SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow,
+};
+use sqlx::{Arguments, AssertSqlSafe, Postgres, Sqlite, Transaction};
 use std::str::FromStr;
 
 /// A connection pool: Doctrine's `Connection`, shared by every `EntityManager`.
@@ -42,7 +44,10 @@ pub struct Statement {
 
 impl Statement {
     pub fn raw(sql: impl Into<String>) -> Self {
-        Statement { sql: sql.into(), values: Vec::new() }
+        Statement {
+            sql: sql.into(),
+            values: Vec::new(),
+        }
     }
 }
 
@@ -63,7 +68,11 @@ impl Row {
 
     /// Columns `0..types.len()` (plus `offset`) decoded with the given types.
     pub fn values(&self, offset: usize, types: &[DoctrineType]) -> Result<Vec<Value>> {
-        types.iter().enumerate().map(|(i, t)| self.get(offset + i, *t)).collect()
+        types
+            .iter()
+            .enumerate()
+            .map(|(i, t)| self.get(offset + i, *t))
+            .collect()
     }
 }
 
@@ -99,10 +108,17 @@ impl Database {
     /// runtime). Used by the Weld bundle, whose factories are synchronous.
     pub fn connect_lazy(url: &str) -> Result<Self> {
         let url = strip_doctrine_params(url);
-        if url.starts_with("postgres://") || url.starts_with("postgresql://") || url.starts_with("pgsql://") {
+        if url.starts_with("postgres://")
+            || url.starts_with("postgresql://")
+            || url.starts_with("pgsql://")
+        {
             let url = url.replacen("pgsql://", "postgres://", 1);
-            let pool = PgPoolOptions::new().max_connections(10).connect_lazy(&url)?;
-            Ok(Database { pool: Pool::Pg(pool) })
+            let pool = PgPoolOptions::new()
+                .max_connections(10)
+                .connect_lazy(&url)?;
+            Ok(Database {
+                pool: Pool::Pg(pool),
+            })
         } else if url.starts_with("sqlite:") {
             let memory = url.contains(":memory:");
             let opts = SqliteConnectOptions::from_str(&url)?
@@ -114,9 +130,13 @@ impl Database {
                 pool = pool.idle_timeout(None).max_lifetime(None);
             }
             let pool = pool.connect_lazy_with(opts);
-            Ok(Database { pool: Pool::Sqlite(pool) })
+            Ok(Database {
+                pool: Pool::Sqlite(pool),
+            })
         } else {
-            Err(Error::Other(format!("unsupported database URL scheme: {url}")))
+            Err(Error::Other(format!(
+                "unsupported database URL scheme: {url}"
+            )))
         }
     }
 
@@ -128,7 +148,9 @@ impl Database {
 
     /// Checks that a connection can be opened.
     pub async fn ping(&self) -> Result<()> {
-        self.fetch_all(&Statement::raw("SELECT 1")).await.map(|_| ())
+        self.fetch_all(&Statement::raw("SELECT 1"))
+            .await
+            .map(|_| ())
     }
 
     pub fn backend(&self) -> Backend {
@@ -184,7 +206,10 @@ pub(crate) fn build_for(backend: Backend, stmt: &impl QueryStatementWriter) -> S
         Backend::Postgres => stmt.build_any(&PostgresQueryBuilder),
         Backend::Sqlite => stmt.build_any(&SqliteQueryBuilder),
     };
-    Statement { sql, values: values.0 }
+    Statement {
+        sql,
+        values: values.0,
+    }
 }
 
 fn arg_err(e: sqlx::error::BoxDynError) -> Error {
@@ -219,14 +244,18 @@ fn pg_args(values: &[Sv]) -> Result<PgArguments> {
             Sv::Uuid(x) => a.add(x.map(|b| *b)),
             Sv::Decimal(x) => a.add(x.map(|b| *b)),
             #[allow(unreachable_patterns)]
-            other => return Err(Error::Conversion(format!("unsupported parameter {other:?}"))),
+            other => {
+                return Err(Error::Conversion(format!(
+                    "unsupported parameter {other:?}"
+                )))
+            }
         }
         .map_err(arg_err)?;
     }
     Ok(a)
 }
 
-fn sqlite_args(values: &[Sv]) -> Result<SqliteArguments<'static>> {
+fn sqlite_args(values: &[Sv]) -> Result<SqliteArguments> {
     let mut a = SqliteArguments::default();
     for v in values {
         match v.clone() {
@@ -251,32 +280,51 @@ fn sqlite_args(values: &[Sv]) -> Result<SqliteArguments<'static>> {
             Sv::ChronoTime(x) => a.add(x.map(|b| b.format("%H:%M:%S").to_string())),
             Sv::ChronoDateTime(x) => a.add(x.map(|b| b.format("%Y-%m-%d %H:%M:%S").to_string())),
             #[allow(unreachable_patterns)]
-            other => return Err(Error::Conversion(format!("unsupported parameter {other:?}"))),
+            other => {
+                return Err(Error::Conversion(format!(
+                    "unsupported parameter {other:?}"
+                )))
+            }
         }
         .map_err(arg_err)?;
     }
     Ok(a)
 }
 
+/// The statement's SQL for sqlx (which takes only audited strings since 0.9):
+/// sea-query renders every value as a bound parameter (`$1` / `?`, see
+/// [`Statement::values`]), so no data is ever spliced into this string.
+fn sql(stmt: &Statement) -> AssertSqlSafe<&str> {
+    AssertSqlSafe(&stmt.sql)
+}
+
 pub(crate) async fn fetch(conn: Conn<'_>, stmt: &Statement) -> Result<Vec<Row>> {
     match conn {
         Conn::Pool(db) => match &db.pool {
             Pool::Pg(p) => {
-                let q = sqlx::query_with(&stmt.sql, pg_args(&stmt.values)?);
+                let q = sqlx::query_with(sql(stmt), pg_args(&stmt.values)?);
                 Ok(q.fetch_all(p).await?.into_iter().map(Row::Pg).collect())
             }
             Pool::Sqlite(p) => {
-                let q = sqlx::query_with(&stmt.sql, sqlite_args(&stmt.values)?);
+                let q = sqlx::query_with(sql(stmt), sqlite_args(&stmt.values)?);
                 Ok(q.fetch_all(p).await?.into_iter().map(Row::Sqlite).collect())
             }
         },
         Conn::Tx(Tx::Pg(t)) => {
-            let q = sqlx::query_with(&stmt.sql, pg_args(&stmt.values)?);
-            Ok(q.fetch_all(&mut **t).await?.into_iter().map(Row::Pg).collect())
+            let q = sqlx::query_with(sql(stmt), pg_args(&stmt.values)?);
+            Ok(q.fetch_all(&mut **t)
+                .await?
+                .into_iter()
+                .map(Row::Pg)
+                .collect())
         }
         Conn::Tx(Tx::Sqlite(t)) => {
-            let q = sqlx::query_with(&stmt.sql, sqlite_args(&stmt.values)?);
-            Ok(q.fetch_all(&mut **t).await?.into_iter().map(Row::Sqlite).collect())
+            let q = sqlx::query_with(sql(stmt), sqlite_args(&stmt.values)?);
+            Ok(q.fetch_all(&mut **t)
+                .await?
+                .into_iter()
+                .map(Row::Sqlite)
+                .collect())
         }
     }
 }
@@ -285,20 +333,20 @@ pub(crate) async fn execute(conn: Conn<'_>, stmt: &Statement) -> Result<u64> {
     match conn {
         Conn::Pool(db) => match &db.pool {
             Pool::Pg(p) => {
-                let q = sqlx::query_with(&stmt.sql, pg_args(&stmt.values)?);
+                let q = sqlx::query_with(sql(stmt), pg_args(&stmt.values)?);
                 Ok(q.execute(p).await?.rows_affected())
             }
             Pool::Sqlite(p) => {
-                let q = sqlx::query_with(&stmt.sql, sqlite_args(&stmt.values)?);
+                let q = sqlx::query_with(sql(stmt), sqlite_args(&stmt.values)?);
                 Ok(q.execute(p).await?.rows_affected())
             }
         },
         Conn::Tx(Tx::Pg(t)) => {
-            let q = sqlx::query_with(&stmt.sql, pg_args(&stmt.values)?);
+            let q = sqlx::query_with(sql(stmt), pg_args(&stmt.values)?);
             Ok(q.execute(&mut **t).await?.rows_affected())
         }
         Conn::Tx(Tx::Sqlite(t)) => {
-            let q = sqlx::query_with(&stmt.sql, sqlite_args(&stmt.values)?);
+            let q = sqlx::query_with(sql(stmt), sqlite_args(&stmt.values)?);
             Ok(q.execute(&mut **t).await?.rows_affected())
         }
     }

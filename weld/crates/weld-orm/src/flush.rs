@@ -47,10 +47,19 @@ pub(crate) fn join_table_for(
             .into_iter()
             .find(|m| m.name == assoc.target_name)
             .ok_or_else(|| Error::Mapping(format!("unknown entity {}", assoc.target_name)))?;
-        (target.association(mapped_by).and_then(|a| a.join_table.clone()), true)
+        (
+            target
+                .association(mapped_by)
+                .and_then(|a| a.join_table.clone()),
+            true,
+        )
     };
-    let jt = jt.ok_or_else(|| Error::Mapping(format!("{owner}#{} has no join table", assoc.field)))?;
-    let (a, b) = (jt.join_columns[0].name.clone(), jt.inverse_join_columns[0].name.clone());
+    let jt =
+        jt.ok_or_else(|| Error::Mapping(format!("{owner}#{} has no join table", assoc.field)))?;
+    let (a, b) = (
+        jt.join_columns[0].name.clone(),
+        jt.inverse_join_columns[0].name.clone(),
+    );
     Ok(if flipped { (jt, b, a) } else { (jt, a, b) })
 }
 
@@ -70,7 +79,11 @@ impl EntityManager {
     pub async fn flush(&self) -> Result<()> {
         let _serial = self.inner.flush_lock.lock().await;
         let plan = self.plan()?;
-        if plan.inserts.is_empty() && plan.updates.is_empty() && plan.removals.is_empty() && !self.has_collection_work(&plan)? {
+        if plan.inserts.is_empty()
+            && plan.updates.is_empty()
+            && plan.removals.is_empty()
+            && !self.has_collection_work(&plan)?
+        {
             return Ok(());
         }
         let mut tx_slot = self.inner.tx.lock().await;
@@ -79,7 +92,9 @@ impl EntityManager {
             *tx_slot = Some(self.inner.db.begin().await?);
         }
         let mut outcome = Outcome::default();
-        let result = self.execute_plan(tx_slot.as_mut().expect("transaction"), &plan, &mut outcome).await;
+        let result = self
+            .execute_plan(tx_slot.as_mut().expect("transaction"), &plan, &mut outcome)
+            .await;
         let result = match (result, own) {
             (Ok(()), true) => tx_slot.take().expect("transaction").commit().await,
             (Ok(()), false) => Ok(()),
@@ -116,7 +131,10 @@ impl EntityManager {
                     continue;
                 }
                 let current: Vec<String> = c.items.iter().map(|o| o.id_value().key()).collect();
-                let before = plan.collection_snapshots.get(&addr(&obj)).and_then(|m| m.get(c.field));
+                let before = plan
+                    .collection_snapshots
+                    .get(&addr(&obj))
+                    .and_then(|m| m.get(c.field));
                 if before.map(|b| !same_set(b, &current)).unwrap_or(true) {
                     return Ok(true);
                 }
@@ -138,7 +156,9 @@ impl EntityManager {
                         return Err(invalid(format!(
                             "a new entity was found through the relationship '{}#{}' that was not \
                              persisted; call persist() on the {} first",
-                            obj.meta().name, r.field, target.meta().name
+                            obj.meta().name,
+                            r.field,
+                            target.meta().name
                         )));
                     }
                 }
@@ -161,7 +181,12 @@ impl EntityManager {
             collection_snapshots.insert(addr(&obj), entry.collections.clone());
             updates.push((obj.clone(), entry.snapshot.clone().unwrap_or_default()));
         }
-        Ok(Plan { inserts, updates, removals, collection_snapshots })
+        Ok(Plan {
+            inserts,
+            updates,
+            removals,
+            collection_snapshots,
+        })
     }
 
     async fn execute_plan(&self, tx: &mut Tx, plan: &Plan, out: &mut Outcome) -> Result<()> {
@@ -170,45 +195,80 @@ impl EntityManager {
         for (obj, snapshot) in &plan.updates {
             run_update(tx, backend, obj, snapshot, out).await?;
         }
-        for obj in plan.inserts.iter().chain(plan.updates.iter().map(|(o, _)| o)) {
+        for obj in plan
+            .inserts
+            .iter()
+            .chain(plan.updates.iter().map(|(o, _)| o))
+        {
             let before = plan.collection_snapshots.get(&addr(obj));
             sync_collections(tx, backend, obj, before, out).await?;
         }
         run_deletes(tx, backend, &plan.removals, out).await
     }
 
-    async fn run_inserts(&self, tx: &mut Tx, backend: Backend, news: &[Obj], out: &mut Outcome) -> Result<()> {
-        let index: HashMap<usize, usize> = news.iter().enumerate().map(|(i, o)| (addr(o), i)).collect();
+    async fn run_inserts(
+        &self,
+        tx: &mut Tx,
+        backend: Backend,
+        news: &[Obj],
+        out: &mut Outcome,
+    ) -> Result<()> {
+        let index: HashMap<usize, usize> =
+            news.iter().enumerate().map(|(i, o)| (addr(o), i)).collect();
         let mut edges = Vec::new();
         let mut edge_info = Vec::new();
         for (i, obj) in news.iter().enumerate() {
             for r in obj.refs() {
-                let Some(j) = r.handle.as_ref().and_then(|t| index.get(&addr(t))) else { continue };
+                let Some(j) = r.handle.as_ref().and_then(|t| index.get(&addr(t))) else {
+                    continue;
+                };
                 let assoc = obj.meta().association(r.field).expect("mapped association");
                 let nullable = assoc.join_column().map(|jc| jc.nullable).unwrap_or(true);
-                edges.push(Edge { before: *j, after: i, nullable });
+                edges.push(Edge {
+                    before: *j,
+                    after: i,
+                    nullable,
+                });
                 edge_info.push((i, r.field));
             }
         }
         let order = commit_order::sort(news.len(), &edges).map_err(|cycle| {
-            let names: Vec<&str> = cycle.iter().map(|&i| news[i].meta().name.as_str()).collect();
-            invalid(format!("circular non-nullable foreign keys between new entities: {}", names.join(", ")))
+            let names: Vec<&str> = cycle
+                .iter()
+                .map(|&i| news[i].meta().name.as_str())
+                .collect();
+            invalid(format!(
+                "circular non-nullable foreign keys between new entities: {}",
+                names.join(", ")
+            ))
         })?;
-        let deferred: Vec<(usize, &'static str)> = order.deferred.iter().map(|&e| edge_info[e]).collect();
+        let deferred: Vec<(usize, &'static str)> =
+            order.deferred.iter().map(|&e| edge_info[e]).collect();
         for &i in &order.order {
             let obj = &news[i];
             let meta = obj.meta();
             let columns = obj.row_columns();
-            let id_index = meta.id_column_index().ok_or_else(|| Error::Mapping(format!("{} has no identifier", meta.name)))?;
+            let id_index = meta
+                .id_column_index()
+                .ok_or_else(|| Error::Mapping(format!("{} has no identifier", meta.name)))?;
             let mut identity = false;
             if obj.id_value().is_null() {
                 match meta.id_generator {
                     IdGenerator::Identity => identity = true,
                     IdGenerator::Sequence => {
-                        let seq = meta.sequence.as_ref().map(|s| s.name.clone())
-                            .unwrap_or_else(|| format!("{}_{}_seq", meta.table, columns[id_index].name));
-                        let rows = db::fetch(Conn::Tx(tx), &sql::next_sequence_value(backend, &seq)).await?;
-                        let row = rows.first().ok_or_else(|| invalid(format!("nextval('{seq}') returned nothing")))?;
+                        let seq = meta
+                            .sequence
+                            .as_ref()
+                            .map(|s| s.name.clone())
+                            .unwrap_or_else(|| {
+                                format!("{}_{}_seq", meta.table, columns[id_index].name)
+                            });
+                        let rows =
+                            db::fetch(Conn::Tx(tx), &sql::next_sequence_value(backend, &seq))
+                                .await?;
+                        let row = rows
+                            .first()
+                            .ok_or_else(|| invalid(format!("nextval('{seq}') returned nothing")))?;
                         obj.set_id_value(row.get(0, DoctrineType::Bigint)?)?;
                         out.generated.push(obj.clone());
                     }
@@ -217,24 +277,40 @@ impl EntityManager {
                         out.generated.push(obj.clone());
                     }
                     IdGenerator::None | IdGenerator::Custom => {
-                        return Err(invalid(format!("{} has no identifier and no generator; assign one before flush", meta.name)))
+                        return Err(invalid(format!(
+                            "{} has no identifier and no generator; assign one before flush",
+                            meta.name
+                        )))
                     }
                 }
             }
             let mut values = obj.to_columns()?;
             for (node, field) in &deferred {
                 if *node == i {
-                    let k = meta.associations.iter().position(|a| a.field == *field).expect("association");
+                    let k = meta
+                        .associations
+                        .iter()
+                        .position(|a| a.field == *field)
+                        .expect("association");
                     if let Some(c) = columns.iter().position(|c| c.association == Some(k)) {
                         values[c] = Value::Null;
                     }
                 }
             }
             let id_col = columns[id_index].name.clone();
-            let stmt = sql::insert(backend, meta, columns, &values, identity.then_some(id_index), identity.then_some(id_col.as_str()))?;
+            let stmt = sql::insert(
+                backend,
+                meta,
+                columns,
+                &values,
+                identity.then_some(id_index),
+                identity.then_some(id_col.as_str()),
+            )?;
             if identity {
                 let rows = db::fetch(Conn::Tx(tx), &stmt).await?;
-                let row = rows.first().ok_or_else(|| invalid(format!("INSERT INTO {} returned no identifier", meta.table)))?;
+                let row = rows.first().ok_or_else(|| {
+                    invalid(format!("INSERT INTO {} returned no identifier", meta.table))
+                })?;
                 obj.set_id_value(row.get(0, columns[id_index].ty)?)?;
                 out.generated.push(obj.clone());
             } else {
@@ -245,9 +321,16 @@ impl EntityManager {
         for (node, field) in deferred {
             let obj = &news[node];
             let meta = obj.meta();
-            let k = meta.associations.iter().position(|a| a.field == field).expect("association");
+            let k = meta
+                .associations
+                .iter()
+                .position(|a| a.field == field)
+                .expect("association");
             let columns = obj.row_columns();
-            let c = columns.iter().position(|c| c.association == Some(k)).expect("join column");
+            let c = columns
+                .iter()
+                .position(|c| c.association == Some(k))
+                .expect("join column");
             let values = obj.to_columns()?;
             let stmt = sql::update_column(backend, meta, &columns[c], &values[c], &obj.id_value())?;
             db::execute(Conn::Tx(tx), &stmt).await?;
@@ -256,7 +339,13 @@ impl EntityManager {
     }
 }
 
-async fn run_update(tx: &mut Tx, backend: Backend, obj: &Obj, snapshot: &[Value], out: &mut Outcome) -> Result<()> {
+async fn run_update(
+    tx: &mut Tx,
+    backend: Backend,
+    obj: &Obj,
+    snapshot: &[Value],
+    out: &mut Outcome,
+) -> Result<()> {
     let current = obj.to_columns()?;
     if changed_columns(snapshot, &current).is_empty() {
         return Ok(());
@@ -267,9 +356,19 @@ async fn run_update(tx: &mut Tx, backend: Backend, obj: &Obj, snapshot: &[Value]
     let meta = obj.meta();
     let id_index = meta.id_column_index().expect("identifier");
     if changed.contains(&id_index) {
-        return Err(invalid(format!("the identifier of a managed {} cannot change", meta.name)));
+        return Err(invalid(format!(
+            "the identifier of a managed {} cannot change",
+            meta.name
+        )));
     }
-    let stmt = sql::update(backend, meta, obj.row_columns(), &current, &changed, &snapshot[id_index])?;
+    let stmt = sql::update(
+        backend,
+        meta,
+        obj.row_columns(),
+        &current,
+        &changed,
+        &snapshot[id_index],
+    )?;
     db::execute(Conn::Tx(tx), &stmt).await?;
     out.managed.push(obj.clone());
     Ok(())
@@ -292,7 +391,10 @@ async fn sync_collections(
 ) -> Result<()> {
     let meta = obj.meta();
     let owner_id = obj.id_value();
-    let id_ty = meta.id_field().map(|f| f.ty).unwrap_or(DoctrineType::Integer);
+    let id_ty = meta
+        .id_field()
+        .map(|f| f.ty)
+        .unwrap_or(DoctrineType::Integer);
     let is_new = before.is_none();
     for c in obj.collections() {
         if !c.loaded {
@@ -307,31 +409,57 @@ async fn sync_collections(
         let assoc = meta.association(c.field).expect("association");
         let (jt, own_col, other_col) = join_table_for(&meta.name, assoc)?;
         let target_ty = target_id_type(assoc)?;
-        let current: Vec<(String, Value)> = c.items.iter().map(|o| (o.id_value().key(), o.id_value())).collect();
+        let current: Vec<(String, Value)> = c
+            .items
+            .iter()
+            .map(|o| (o.id_value().key(), o.id_value()))
+            .collect();
         let previous = before.and_then(|m| m.get(c.field));
         let mut removed: Vec<String> = Vec::new();
         match previous {
-            Some(prev) => removed = prev.iter().filter(|k| !current.iter().any(|(c, _)| c == *k)).cloned().collect(),
+            Some(prev) => {
+                removed = prev
+                    .iter()
+                    .filter(|k| !current.iter().any(|(c, _)| c == *k))
+                    .cloned()
+                    .collect()
+            }
             None if !is_new => {
                 // A loaded collection with no snapshot was replaced: rewrite it.
-                let stmt = sql::delete_join_rows(backend, &jt.name, &[(&own_col, id_ty, &owner_id)])?;
+                let stmt =
+                    sql::delete_join_rows(backend, &jt.name, &[(&own_col, id_ty, &owner_id)])?;
                 db::execute(Conn::Tx(tx), &stmt).await?;
             }
             None => {}
         }
         for key in &removed {
             let other = key_to_value(key);
-            let stmt = sql::delete_join_rows(backend, &jt.name, &[(&own_col, id_ty, &owner_id), (&other_col, target_ty, &other)])?;
+            let stmt = sql::delete_join_rows(
+                backend,
+                &jt.name,
+                &[
+                    (&own_col, id_ty, &owner_id),
+                    (&other_col, target_ty, &other),
+                ],
+            )?;
             db::execute(Conn::Tx(tx), &stmt).await?;
         }
         for (key, value) in &current {
             if previous.map(|p| p.contains(key)).unwrap_or(false) {
                 continue;
             }
-            let stmt = sql::insert_join_row(backend, &jt.name, [(&own_col, id_ty, &owner_id), (&other_col, target_ty, value)])?;
+            let stmt = sql::insert_join_row(
+                backend,
+                &jt.name,
+                [(&own_col, id_ty, &owner_id), (&other_col, target_ty, value)],
+            )?;
             db::execute(Conn::Tx(tx), &stmt).await?;
         }
-        out.collections.push((addr(obj), c.field, current.into_iter().map(|(k, _)| k).collect()));
+        out.collections.push((
+            addr(obj),
+            c.field,
+            current.into_iter().map(|(k, _)| k).collect(),
+        ));
     }
     Ok(())
 }
@@ -340,15 +468,26 @@ async fn sync_collections(
 pub(crate) fn key_to_value(key: &str) -> Value {
     if let Some(i) = key.strip_prefix("i:").and_then(|s| s.parse().ok()) {
         Value::Int(i)
-    } else if let Some(u) = key.strip_prefix("u:").and_then(|s| uuid::Uuid::parse_str(s).ok()) {
+    } else if let Some(u) = key
+        .strip_prefix("u:")
+        .and_then(|s| uuid::Uuid::parse_str(s).ok())
+    {
         Value::Uuid(u)
     } else {
         Value::String(key.strip_prefix("s:").unwrap_or(key).to_owned())
     }
 }
 
-async fn run_deletes(tx: &mut Tx, backend: Backend, removals: &[Obj], out: &mut Outcome) -> Result<()> {
-    let rows: Vec<Vec<Value>> = removals.iter().map(|o| o.to_columns()).collect::<Result<_>>()?;
+async fn run_deletes(
+    tx: &mut Tx,
+    backend: Backend,
+    removals: &[Obj],
+    out: &mut Outcome,
+) -> Result<()> {
+    let rows: Vec<Vec<Value>> = removals
+        .iter()
+        .map(|o| o.to_columns())
+        .collect::<Result<_>>()?;
     let mut edges = Vec::new();
     let mut edge_info = Vec::new();
     for (i, obj) in removals.iter().enumerate() {
@@ -362,26 +501,44 @@ async fn run_deletes(tx: &mut Tx, backend: Backend, removals: &[Obj], out: &mut 
             for (j, other) in removals.iter().enumerate() {
                 if other.meta().name == assoc.target_name && other.id_value() == *fk {
                     // Delete the referencing row (i) before the referenced one (j).
-                    edges.push(Edge { before: i, after: j, nullable: col.nullable });
+                    edges.push(Edge {
+                        before: i,
+                        after: j,
+                        nullable: col.nullable,
+                    });
                     edge_info.push((i, c));
                 }
             }
         }
     }
-    let order = commit_order::sort(removals.len(), &edges)
-        .map_err(|_| invalid("circular non-nullable foreign keys between removed entities".into()))?;
+    let order = commit_order::sort(removals.len(), &edges).map_err(|_| {
+        invalid("circular non-nullable foreign keys between removed entities".into())
+    })?;
     for &e in &order.deferred {
         let (i, c) = edge_info[e];
         let obj = &removals[i];
-        let stmt = sql::update_column(backend, obj.meta(), &obj.row_columns()[c], &Value::Null, &obj.id_value())?;
+        let stmt = sql::update_column(
+            backend,
+            obj.meta(),
+            &obj.row_columns()[c],
+            &Value::Null,
+            &obj.id_value(),
+        )?;
         db::execute(Conn::Tx(tx), &stmt).await?;
     }
     for &i in &order.order {
         let obj = &removals[i];
         let meta = obj.meta();
         let id = obj.id_value();
-        let id_ty = meta.id_field().map(|f| f.ty).unwrap_or(DoctrineType::Integer);
-        for assoc in meta.associations.iter().filter(|a| a.kind == AssociationKind::ManyToMany) {
+        let id_ty = meta
+            .id_field()
+            .map(|f| f.ty)
+            .unwrap_or(DoctrineType::Integer);
+        for assoc in meta
+            .associations
+            .iter()
+            .filter(|a| a.kind == AssociationKind::ManyToMany)
+        {
             let (jt, own_col, _) = join_table_for(&meta.name, assoc)?;
             let stmt = sql::delete_join_rows(backend, &jt.name, &[(&own_col, id_ty, &id)])?;
             db::execute(Conn::Tx(tx), &stmt).await?;

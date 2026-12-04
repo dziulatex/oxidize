@@ -51,7 +51,7 @@ final class FastPathTest extends TestCase
     public function testMatchingUsesSymfonySemantics(): void
     {
         $t = $this->table();
-        self::assertSame(['handler' => 'rust_fast', 'is_granted' => [], 'params' => ['id' => '42']], FastPath::match($t, 'GET', '/r/fast/42'));
+        self::assertSame(['name' => 'rust_fast', 'handler' => 'rust_fast', 'is_granted' => [], 'params' => ['id' => '42']], FastPath::match($t, 'GET', '/r/fast/42'));
         self::assertNull(FastPath::match($t, 'GET', '/r/fast/abc'), 'requirements apply');
         self::assertNull(FastPath::match($t, 'POST', '/r/fast/42'), 'methods apply');
         self::assertSame('rust_fast', FastPath::match($t, 'HEAD', '/r/fast/42')['handler']);

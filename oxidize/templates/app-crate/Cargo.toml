@@ -1,0 +1,22 @@
+# The Rust half of your Symfony app, compiled into a PHP extension
+# (target/release/libapp_rust.so). Rename the package freely; the .so name follows it.
+[package]
+name = "app-rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Not on crates.io yet: git dependencies on the Oxidize repository. Pin a commit
+# with `rev = "..."` for reproducible builds. The dependency stays named `oxidize`
+# (`use oxidize::prelude::*`); the package is `oxidize-core`.
+oxidize = { package = "oxidize-core", git = "https://github.com/dziulatex/oxidize" }
+oxidize-php = { git = "https://github.com/dziulatex/oxidize" }
+ext-php-rs = "0.16"
+serde = { version = "1", features = ["derive"] }
+
+# A standalone crate, even inside another Cargo workspace.
+[workspace]

@@ -21,7 +21,11 @@ fn hint(len: Option<usize>) -> usize {
 impl<'a> BuilderSerializer<'a> {
     fn double(self, d: f64) -> Result {
         // Non-finite floats have no JSON number: null, as serde_json does.
-        host(if d.is_finite() { self.0.double(d) } else { self.0.null() })
+        host(if d.is_finite() {
+            self.0.double(d)
+        } else {
+            self.0.null()
+        })
     }
 
     fn tagged<T: Serialize + ?Sized>(self, variant: &'static str, value: &T) -> Result {
@@ -117,10 +121,19 @@ impl<'a> ser::Serializer for BuilderSerializer<'a> {
     fn serialize_unit_struct(self, _name: &'static str) -> Result {
         host(self.0.null())
     }
-    fn serialize_unit_variant(self, _name: &'static str, _index: u32, variant: &'static str) -> Result {
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+    ) -> Result {
         host(self.0.str(variant))
     }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _name: &'static str, value: &T) -> Result {
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result {
         value.serialize(self)
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
@@ -134,7 +147,10 @@ impl<'a> ser::Serializer for BuilderSerializer<'a> {
     }
     fn serialize_seq(self, len: Option<usize>) -> Result<Compound<'a>> {
         host(self.0.begin_list(hint(len)))?;
-        Ok(Compound { b: self.0, closes: 1 })
+        Ok(Compound {
+            b: self.0,
+            closes: 1,
+        })
     }
     fn serialize_tuple(self, len: usize) -> Result<Compound<'a>> {
         self.serialize_seq(Some(len))
@@ -152,11 +168,17 @@ impl<'a> ser::Serializer for BuilderSerializer<'a> {
         host(self.0.begin_map(1))?;
         host(self.0.field(variant))?;
         host(self.0.begin_list(hint(Some(len))))?;
-        Ok(Compound { b: self.0, closes: 2 })
+        Ok(Compound {
+            b: self.0,
+            closes: 2,
+        })
     }
     fn serialize_map(self, len: Option<usize>) -> Result<Compound<'a>> {
         host(self.0.begin_map(hint(len)))?;
-        Ok(Compound { b: self.0, closes: 1 })
+        Ok(Compound {
+            b: self.0,
+            closes: 1,
+        })
     }
     fn serialize_struct(self, _name: &'static str, len: usize) -> Result<Compound<'a>> {
         self.serialize_map(Some(len))
@@ -171,7 +193,10 @@ impl<'a> ser::Serializer for BuilderSerializer<'a> {
         host(self.0.begin_map(1))?;
         host(self.0.field(variant))?;
         host(self.0.begin_map(hint(Some(len))))?;
-        Ok(Compound { b: self.0, closes: 2 })
+        Ok(Compound {
+            b: self.0,
+            closes: 2,
+        })
     }
 }
 
@@ -366,10 +391,19 @@ impl ser::Serializer for KeySer {
     fn serialize_unit_struct(self, _name: &'static str) -> Result<String> {
         Err(key_must_be_a_string())
     }
-    fn serialize_unit_variant(self, _name: &'static str, _index: u32, variant: &'static str) -> Result<String> {
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+    ) -> Result<String> {
         Ok(variant.to_owned())
     }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _name: &'static str, value: &T) -> Result<String> {
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<String> {
         value.serialize(self)
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
@@ -387,7 +421,11 @@ impl ser::Serializer for KeySer {
     fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple> {
         Err(key_must_be_a_string())
     }
-    fn serialize_tuple_struct(self, _name: &'static str, _len: usize) -> Result<Self::SerializeTupleStruct> {
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct> {
         Err(key_must_be_a_string())
     }
     fn serialize_tuple_variant(

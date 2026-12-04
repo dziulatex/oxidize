@@ -42,6 +42,17 @@ final class RustControllerTest extends TestCase
         };
     }
 
+    // Symfony Demo case study: {_locale} reached a Rust handler in mode B (the
+    // server passes every path placeholder) but not in mode A.
+    public function testUnderscorePlaceholdersOfTheRustRouteArePassedLikeInModeB(): void
+    {
+        $r = $this->request(['id' => 7, '_format' => 'html', '_oxidize_fast' => false]);
+        $r->attributes->set('_oxidize_path', '/{_locale<en|pl>}/items/{id}');
+        self::assertSame(['id' => '7', '_locale' => 'pl'], (new RequestPacker())->request($r)['params']);
+        $r->attributes->set('_oxidize_path', '/items/{id}');
+        self::assertSame(['id' => '7'], (new RequestPacker())->request($r)['params'], 'a default, not a placeholder');
+    }
+
     public function testPacksRequestAndBuildsResponse(): void
     {
         $kernel = new FakeKernel();

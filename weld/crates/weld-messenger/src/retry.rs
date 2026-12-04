@@ -40,7 +40,10 @@ impl MultiplierRetryStrategy {
     /// # Panics
     /// On the values Symfony rejects: `multiplier < 1`, `jitter` outside `[0, 1]`.
     pub fn new(max_retries: u32, delay_ms: u64, multiplier: f64, max_delay_ms: u64) -> Self {
-        assert!(multiplier >= 1.0, "Multiplier must be greater than zero: \"{multiplier}\" given.");
+        assert!(
+            multiplier >= 1.0,
+            "Multiplier must be greater than zero: \"{multiplier}\" given."
+        );
         MultiplierRetryStrategy {
             max_retries,
             delay_ms,
@@ -51,7 +54,10 @@ impl MultiplierRetryStrategy {
     }
 
     pub fn with_jitter(mut self, jitter: f64) -> Self {
-        assert!((0.0..=1.0).contains(&jitter), "Jitter must be between 0 and 1: \"{jitter}\" given.");
+        assert!(
+            (0.0..=1.0).contains(&jitter),
+            "Jitter must be between 0 and 1: \"{jitter}\" given."
+        );
         self.jitter = jitter;
         self
     }

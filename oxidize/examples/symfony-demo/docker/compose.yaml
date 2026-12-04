@@ -1,0 +1,79 @@
+# The Symfony Demo with Oxidize, both modes at once on one php-fpm pool:
+#
+#   mode A   nginx :58189 -> php-fpm :59101 (the extension serves /{_locale}/rust/...)
+#   mode B   symfony-demo-server :58190 -> php-fpm :59101 (handlers use Doctrine via ctx.dbal())
+#            symfony-demo-server :58191 -> php-fpm :59101 (handlers read SQLite natively)
+#
+# Host networking on fixed, uncommon ports (the dev machine has no free Docker
+# networks). Started by ../setup.sh users through ../tests/parity.sh and
+# ../bench/bench.sh, or by hand:
+#   SDEMO_UID=$(id -u) SDEMO_GID=$(id -g) docker compose -f docker/compose.yaml -p sdemo up -d
+# CPU sets keep the app (php-fpm, nginx, the servers) off the load generator's cores.
+x-app: &app
+  image: oxidize-sdemo-runtime
+  network_mode: host
+  user: "${SDEMO_UID:-1000}:${SDEMO_GID:-1000}"
+  cpuset: "${SDEMO_APP_CPUS:-0-3}"
+  volumes:
+    - ../app:/app
+    - ${SDEMO_EXT:-../../../target-docker/symfony-demo/release}:/ext:ro
+  environment: &env
+    APP_ENV: prod
+    APP_DEBUG: "0"
+    APP_SECRET: case-study-not-secret
+    DATABASE_URL: "sqlite:///%kernel.project_dir%/data/${SDEMO_DB:-database.sqlite}"
+    OXIDIZE_SERVICE_SECRET: case-study-service-secret-0123456789
+    # PRAGMA mmap_size for PHP (Doctrine middleware) and the native reads alike.
+    SQLITE_MMAP_SIZE: "${SDEMO_SQLITE_MMAP:-0}"
+    HOME: /tmp
+
+services:
+  fpm:
+    <<: *app
+    environment:
+      <<: *env
+      FPM_PORT: "59101"
+    command: ["php-fpm", "-F"]
+
+  mode-a:
+    <<: *app
+    depends_on: [fpm]
+    command: ["nginx", "-g", "daemon off;"]
+
+  mode-b:
+    <<: *app
+    depends_on: [fpm]
+    environment: &mode_b
+      <<: *env
+      OXIDIZE_LISTEN: 127.0.0.1:58190
+      OXIDIZE_FPM: 127.0.0.1:59101
+      OXIDIZE_FRONT_CONTROLLER: /app/public/index.php
+      # Below pm.max_children (12, docker/fpm.conf).
+      OXIDIZE_FPM_SCOPES: "8"
+    command: ["/ext/symfony-demo-server"]
+
+  mode-b-native:
+    <<: *app
+    depends_on: [fpm]
+    environment:
+      <<: *mode_b
+      OXIDIZE_LISTEN: 127.0.0.1:58191
+      DEMO_NATIVE_DB: /app/data/${SDEMO_DB:-database.sqlite}
+    command: ["/ext/symfony-demo-server"]
+
+  # Benchmark only (--profile bench): what mode B costs once the server can read
+  # the access_control rules. Today it cannot (the bundle answers 404 to
+  # /_oxidize/access-map, see the case study), so it fails closed and every
+  # native request opens a request scope for Symfony's firewall.
+  # OXIDIZE_ACCESS_CONTROL=none skips that: the public routes take no PHP
+  # worker, and the Rust admin page is NOT protected on this port.
+  mode-b-native-public:
+    <<: *app
+    profiles: [bench]
+    depends_on: [fpm]
+    environment:
+      <<: *mode_b
+      OXIDIZE_LISTEN: 127.0.0.1:58192
+      OXIDIZE_ACCESS_CONTROL: none
+      DEMO_NATIVE_DB: /app/data/${SDEMO_DB:-database.sqlite}
+    command: ["/ext/symfony-demo-server"]

@@ -1,0 +1,4 @@
+# The cloned Symfony Demo (setup.sh) and the benchmark results.
+/app/
+/bench/results/
+/rust/target/

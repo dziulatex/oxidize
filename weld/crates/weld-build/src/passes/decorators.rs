@@ -12,7 +12,7 @@
 
 use super::autowire::resolve_alias;
 use super::CompilerPass;
-use crate::definition::{ArgKind, ContainerDefinition, OnInvalid};
+use crate::definition::{generics, ArgKind, ContainerDefinition, OnInvalid};
 use crate::error::BuildError;
 use std::collections::BTreeMap;
 
@@ -124,7 +124,11 @@ fn classify(c: &ContainerDefinition, target_path: &str) -> Target {
     let alias = c.trait_alias_id(target_path);
     match c.aliases.get(&alias) {
         Some(t) => Target::Alias(alias, resolve_alias(c, t)),
-        None if c.trait_impls.iter().any(|i| i.trait_path == target_path) => {
+        None if c
+            .trait_impls
+            .iter()
+            .any(|i| generics::matches(&i.trait_path, target_path)) =>
+        {
             Target::Alias(alias, None)
         }
         None => Target::Missing(alias),
@@ -157,8 +161,11 @@ fn redirect(c: &mut ContainerDefinition, target: &Target, outer: &str) {
     if let Some(orig) = original.filter(|o| o != outer) {
         let tags = std::mem::take(&mut c.definitions.get_mut(&orig).expect("exists").tags);
         let outer_def = c.definitions.get_mut(outer).expect("exists");
+        // The decorator's own tags win; every moved tag is kept (a generic trait's
+        // autoconfigured tag appears once per instantiation).
+        let own: Vec<String> = outer_def.tags.iter().map(|t| t.name.clone()).collect();
         for tag in tags {
-            if outer_def.tags_named(&tag.name).next().is_none() {
+            if !own.contains(&tag.name) {
                 outer_def.tags.push(tag);
             }
         }

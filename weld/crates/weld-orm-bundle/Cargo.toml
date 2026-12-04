@@ -6,4 +6,4 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-weld-build = { path = "../weld-build" }
+weld-build = { path = "../weld-build", version = "0.1.0" }

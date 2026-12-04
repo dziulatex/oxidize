@@ -1,0 +1,50 @@
+# cargo-deny: licenses, security advisories and dependency sources for every
+# Rust workspace in this repository (CI job "supply-chain").
+#   cargo deny --manifest-path weld/Cargo.toml check   (from the repository root, where this file is found)
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# RustSec advisories (vulnerabilities, unmaintained and yanked crates) fail the
+# build; an exception needs an entry here with the advisory id and the reason.
+ignore = [
+    # chrono is flagged unmaintained (no vulnerability). It is the date/time type
+    # of weld-orm's entities and weld-messenger's stamps, and sqlx (feature
+    # `chrono`) and sea-query (`with-chrono`) are built on it for those columns.
+    # Revisit when sqlx/sea-query and weld move to `time` or `jiff`.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no vulnerability; weld-orm/weld-messenger date types, pulled by sqlx and sea-query" },
+]
+
+[licenses]
+version = 2
+# Permissive licenses only (the project itself is MIT OR Apache-2.0).
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "Unlicense",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "bzip2-1.0.6",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

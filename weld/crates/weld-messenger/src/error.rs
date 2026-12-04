@@ -46,8 +46,9 @@ impl HandlerError {
     /// A failure that is never retried.
     pub fn unrecoverable(message: impl Into<String>) -> Self {
         HandlerError {
-            class: "Symfony\\Component\\Messenger\\Exception\\UnrecoverableMessageHandlingException"
-                .into(),
+            class:
+                "Symfony\\Component\\Messenger\\Exception\\UnrecoverableMessageHandlingException"
+                    .into(),
             retry: RetryHint::Never,
             ..Self::new(message)
         }
@@ -145,11 +146,18 @@ impl fmt::Display for MessengerError {
             }
             MessengerError::HandlerFailed { envelope, failures } => {
                 let class = envelope.message().php_class().to_owned();
-                let first = failures.first().map(|x| x.error.message.as_str()).unwrap_or("");
+                let first = failures
+                    .first()
+                    .map(|x| x.error.message.as_str())
+                    .unwrap_or("");
                 if failures.len() == 1 {
                     write!(f, "Handling \"{class}\" failed: {first}")
                 } else {
-                    write!(f, "Handling \"{class}\" failed: {first} (and {} more)", failures.len() - 1)
+                    write!(
+                        f,
+                        "Handling \"{class}\" failed: {first} (and {} more)",
+                        failures.len() - 1
+                    )
                 }
             }
             MessengerError::Transport(m) => write!(f, "transport error: {m}"),

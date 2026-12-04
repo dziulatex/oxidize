@@ -17,8 +17,18 @@ fn emit(r: syn::Result<proc_macro2::TokenStream>) -> TokenStream {
 #[proc_macro_derive(
     Entity,
     attributes(
-        entity, id, generated_value, column, many_to_one, one_to_many, many_to_many, one_to_one,
-        embedded, index, unique_constraint, has_lifecycle_callbacks
+        entity,
+        id,
+        generated_value,
+        column,
+        many_to_one,
+        one_to_many,
+        many_to_many,
+        one_to_one,
+        embedded,
+        index,
+        unique_constraint,
+        has_lifecycle_callbacks
     )
 )]
 pub fn derive_entity(input: TokenStream) -> TokenStream {
@@ -32,7 +42,9 @@ pub fn derive_embeddable(input: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(BackedEnum, attributes(backed_enum, value))]
 pub fn derive_backed_enum(input: TokenStream) -> TokenStream {
-    emit(others::backed_enum(parse_macro_input!(input as DeriveInput)))
+    emit(others::backed_enum(parse_macro_input!(
+        input as DeriveInput
+    )))
 }
 
 #[proc_macro_derive(Repository, attributes(repository))]
@@ -44,5 +56,7 @@ pub fn derive_repository(input: TokenStream) -> TokenStream {
 /// become the entity's lifecycle callbacks (pair with `#[has_lifecycle_callbacks]`).
 #[proc_macro_attribute]
 pub fn lifecycle_callbacks(_args: TokenStream, input: TokenStream) -> TokenStream {
-    emit(others::lifecycle_callbacks(parse_macro_input!(input as ItemImpl)))
+    emit(others::lifecycle_callbacks(parse_macro_input!(
+        input as ItemImpl
+    )))
 }

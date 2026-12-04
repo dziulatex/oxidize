@@ -20,6 +20,12 @@ impl AttrArgs {
             return Ok(out);
         }
         let exprs = attr.parse_args_with(Punctuated::<Expr, Token![,]>::parse_terminated)?;
+        out.extend(exprs)?;
+        Ok(out)
+    }
+
+    fn extend(&mut self, exprs: impl IntoIterator<Item = Expr>) -> syn::Result<()> {
+        let out = self;
         for e in exprs {
             match e {
                 Expr::Assign(a) => match &*a.left {
@@ -32,7 +38,21 @@ impl AttrArgs {
                 other => out.positional.push(other),
             }
         }
-        Ok(out)
+        Ok(())
+    }
+
+    /// Arguments whose first item is a type (`#[as_decorator(Handler<Event>, ..)]`,
+    /// which does not parse as an expression), then `name = value` pairs.
+    pub fn parse_with_type(attr: &syn::Attribute) -> syn::Result<(syn::Type, Self)> {
+        attr.parse_args_with(|input: syn::parse::ParseStream| {
+            let ty: syn::Type = input.parse()?;
+            let mut out = AttrArgs::default();
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+                out.extend(Punctuated::<Expr, Token![,]>::parse_terminated(input)?)?;
+            }
+            Ok((ty, out))
+        })
     }
 
     pub fn get(&self, name: &str) -> Option<&Expr> {
@@ -273,12 +293,20 @@ pub fn service_options(
 
 /// `#[as_decorator(Target, priority = n, on_invalid = "exception" | "ignore" | "null")]`.
 fn decoration(scope: &ModuleScope, attr: &syn::Attribute) -> Result<Decoration, String> {
-    let args = AttrArgs::parse(attr).map_err(|e| format!("invalid #[as_decorator]: {e}"))?;
-    args.only("as_decorator", &["priority", "on_invalid"])?;
-    let [target] = args.positional.as_slice() else {
+    if matches!(attr.meta, syn::Meta::Path(_)) {
         return Err("#[as_decorator] expects the decorated type or trait first".into());
+    }
+    let (target, args) =
+        AttrArgs::parse_with_type(attr).map_err(|e| format!("invalid #[as_decorator]: {e}"))?;
+    args.only("as_decorator", &["priority", "on_invalid"])?;
+    if !args.positional.is_empty() {
+        return Err("#[as_decorator] expects the decorated type or trait first".into());
+    }
+    let target = match target {
+        // `Handler<OrderPlaced>`: the trait id with canonical generic arguments.
+        syn::Type::Path(p) if p.qself.is_none() => super::args::path_text(scope, &p.path),
+        _ => return Err("#[as_decorator] expects a type or trait path".into()),
     };
-    let target = path(scope, target).ok_or("#[as_decorator] expects a type or trait path")?;
     let priority = match args.get("priority") {
         Some(e) => int(e).ok_or("`priority` expects an integer")?,
         None => 0,

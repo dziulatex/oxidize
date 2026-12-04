@@ -2,7 +2,10 @@
 
 fn main() {
     weld_build::ContainerBuilder::new()
-        .defaults(weld_build::Defaults { public: true, ..weld_build::Defaults::default() })
+        .defaults(weld_build::Defaults {
+            public: true,
+            ..weld_build::Defaults::default()
+        })
         .scan("src")
         .build();
 }

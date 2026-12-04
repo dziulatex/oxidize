@@ -15,7 +15,10 @@ pub struct Cache<'c, 'a> {
 impl<'a> Ctx<'a> {
     /// The cache pool with service id `pool`.
     pub fn cache(&self, pool: &str) -> Cache<'_, 'a> {
-        Cache { ctx: self, pool: pool.to_string() }
+        Cache {
+            ctx: self,
+            pool: pool.to_string(),
+        }
     }
 }
 
@@ -37,11 +40,21 @@ impl Cache<'_, '_> {
         }
         serde_json::from_value(out["value"].clone())
             .map(Some)
-            .map_err(|e| ServiceError::Codec(format!("cache item \"{key}\" of pool \"{}\": {e}", self.pool)))
+            .map_err(|e| {
+                ServiceError::Codec(format!(
+                    "cache item \"{key}\" of pool \"{}\": {e}",
+                    self.pool
+                ))
+            })
     }
 
     /// Stores `value`; `ttl: None` = no expiry (the pool's default lifetime applies).
-    pub fn set<T: Serialize + ?Sized>(&self, key: &str, value: &T, ttl: Option<Duration>) -> Result<(), ServiceError> {
+    pub fn set<T: Serialize + ?Sized>(
+        &self,
+        key: &str,
+        value: &T,
+        ttl: Option<Duration>,
+    ) -> Result<(), ServiceError> {
         self.set_tagged(key, value, ttl, &[])
     }
 
@@ -53,28 +66,52 @@ impl Cache<'_, '_> {
         ttl: Option<Duration>,
         tags: &[&str],
     ) -> Result<(), ServiceError> {
-        self.op("cache.set", vec![key.into(), crate::ctx::encode(value)?, ttl_value(ttl), json!(tags)]).map(|_| ())
+        self.op(
+            "cache.set",
+            vec![
+                key.into(),
+                crate::ctx::encode(value)?,
+                ttl_value(ttl),
+                json!(tags),
+            ],
+        )
+        .map(|_| ())
     }
 
     /// Removes an item; `true` when the pool reports success.
     pub fn delete(&self, key: &str) -> Result<bool, ServiceError> {
-        Ok(self.op("cache.delete", vec![key.into()])?.as_bool().unwrap_or(false))
+        Ok(self
+            .op("cache.delete", vec![key.into()])?
+            .as_bool()
+            .unwrap_or(false))
     }
 
     /// Invalidates every item carrying one of `tags` (tag-aware pools only).
     pub fn invalidate_tags(&self, tags: &[&str]) -> Result<bool, ServiceError> {
-        Ok(self.op("cache.invalidate_tags", vec![json!(tags)])?.as_bool().unwrap_or(false))
+        Ok(self
+            .op("cache.invalidate_tags", vec![json!(tags)])?
+            .as_bool()
+            .unwrap_or(false))
     }
 
     /// Empties the pool.
     pub fn clear(&self) -> Result<bool, ServiceError> {
-        Ok(self.ctx.state_op("cache.clear", vec![Value::String(self.pool.clone())])?.as_bool().unwrap_or(false))
+        Ok(self
+            .ctx
+            .state_op("cache.clear", vec![Value::String(self.pool.clone())])?
+            .as_bool()
+            .unwrap_or(false))
     }
 
     /// The cached value, or `compute()` stored with `ttl` on a miss. Not atomic:
     /// concurrent misses may compute twice (Symfony's `get()` with a callback has
     /// stampede protection; it cannot call back into Rust).
-    pub fn get_or_compute<T, F>(&self, key: &str, ttl: Option<Duration>, compute: F) -> Result<T, ServiceError>
+    pub fn get_or_compute<T, F>(
+        &self,
+        key: &str,
+        ttl: Option<Duration>,
+        compute: F,
+    ) -> Result<T, ServiceError>
     where
         T: Serialize + DeserializeOwned,
         F: FnOnce() -> T,
@@ -100,7 +137,12 @@ mod tests {
         let store: Mutex<HashMap<(String, String), Value>> = Mutex::new(HashMap::new());
         FakeState::new(move |op, args| {
             let mut s = store.lock().unwrap();
-            let k = || (args[0].as_str().unwrap().to_string(), args[1].as_str().unwrap_or("").to_string());
+            let k = || {
+                (
+                    args[0].as_str().unwrap().to_string(),
+                    args[1].as_str().unwrap_or("").to_string(),
+                )
+            };
             Ok(match op {
                 "cache.get" => match s.get(&k()) {
                     Some(v) => json!({ "hit": true, "value": v }),
@@ -126,14 +168,25 @@ mod tests {
         let ctx = Ctx::new(&f);
         let cache = ctx.cache("cache.app");
         assert_eq!(cache.get::<u32>("n").unwrap(), None);
-        cache.set("n", &5u32, Some(Duration::from_secs(60))).unwrap();
+        cache
+            .set("n", &5u32, Some(Duration::from_secs(60)))
+            .unwrap();
         assert_eq!(cache.get::<u32>("n").unwrap(), Some(5));
         assert!(cache.delete("n").unwrap());
         cache.set("m", &1u8, None).unwrap();
         assert!(cache.clear().unwrap());
         assert_eq!(cache.get::<u8>("m").unwrap(), None);
         let calls = f.calls();
-        assert_eq!(calls[1].1, vec![json!("cache.app"), json!("n"), json!(5), json!(60), json!([])]);
+        assert_eq!(
+            calls[1].1,
+            vec![
+                json!("cache.app"),
+                json!("n"),
+                json!(5),
+                json!(60),
+                json!([])
+            ]
+        );
         assert_eq!(calls[4].1[3], Value::Null, "no TTL");
         assert!(cache.get::<String>("m").unwrap().is_none());
     }
@@ -144,8 +197,18 @@ mod tests {
         let ctx = Ctx::new(&f);
         let cache = ctx.cache("cache.app");
         let mut runs = 0;
-        let a: Vec<u32> = cache.get_or_compute("k", None, || { runs += 1; vec![1, 2] }).unwrap();
-        let b: Vec<u32> = cache.get_or_compute("k", None, || { runs += 1; vec![9] }).unwrap();
+        let a: Vec<u32> = cache
+            .get_or_compute("k", None, || {
+                runs += 1;
+                vec![1, 2]
+            })
+            .unwrap();
+        let b: Vec<u32> = cache
+            .get_or_compute("k", None, || {
+                runs += 1;
+                vec![9]
+            })
+            .unwrap();
         assert_eq!((a, b, runs), (vec![1, 2], vec![1, 2], 1));
     }
 
@@ -158,7 +221,15 @@ mod tests {
         cache.invalidate_tags(&["products"]).unwrap();
         let calls = f.calls();
         assert_eq!(calls[0].1[4], json!(["products"]));
-        assert_eq!(calls[1], ("cache.invalidate_tags".to_string(), vec![json!("cache.app.taggable"), json!(["products"])]));
-        assert!(matches!(cache.get::<u32>("p"), Err(ServiceError::Codec(m)) if m.contains("cache item \"p\"")));
+        assert_eq!(
+            calls[1],
+            (
+                "cache.invalidate_tags".to_string(),
+                vec![json!("cache.app.taggable"), json!(["products"])]
+            )
+        );
+        assert!(
+            matches!(cache.get::<u32>("p"), Err(ServiceError::Codec(m)) if m.contains("cache item \"p\""))
+        );
     }
 }

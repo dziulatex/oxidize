@@ -13,7 +13,9 @@ namespace Oxidize\Bundle\Scope;
  *   soon as Rust wrote it.
  * - PHP -> Rust: the response body, one line per frame: 0x1E, JSON, "\n",
  *   flushed right away. Output produced between frames (an `echo`, a
- *   warning) is captured and dropped, so it never corrupts a frame.
+ *   warning) is captured and dropped, so it never corrupts a frame. Every
+ *   frame carries the scope's nonce (`n`, from Rust's meta frame, see
+ *   bind()): output that escapes the buffers anyway can never pass for one.
  */
 final class ScopeChannel
 {
@@ -27,6 +29,7 @@ final class ScopeChannel
     private $in;
     private ?int $level = null;
     private int $dropped = 0;
+    private ?string $nonce = null;
 
     /**
      * @param resource|null              $in   the frames from Rust (default: php://input)
@@ -68,6 +71,15 @@ final class ScopeChannel
         return $buffer;
     }
 
+    /** The scope's nonce (32 hex digits, from Rust's meta frame), echoed in every frame. */
+    public function bind(mixed $nonce): void
+    {
+        if (!\is_string($nonce) || 1 !== preg_match('/^[0-9a-f]{32}$/D', $nonce)) {
+            throw new \InvalidArgumentException('the request scope meta frame has no valid nonce');
+        }
+        $this->nonce = $nonce;
+    }
+
     /** Ends the output buffers and marks the response as a scope stream. */
     public function start(): void
     {
@@ -99,6 +111,9 @@ final class ScopeChannel
         if (null === $this->level) {
             throw new \LogicException('the request scope channel is not started');
         }
+        if (null === $this->nonce) {
+            throw new \LogicException('the request scope channel has no nonce');
+        }
         while (ob_get_level() > $this->level) {
             $stray = ob_get_clean();
             if (false === $stray) {
@@ -106,10 +121,12 @@ final class ScopeChannel
             }
             $this->dropped += \strlen($stray);
         }
+        $frame = ['n' => $this->nonce] + $frame;
         try {
             $line = self::MARK.json_encode($frame, self::JSON)."\n";
         } catch (\JsonException $e) {
-            $line = self::MARK.json_encode(['t' => $frame['t'] ?? 'reply', 'r' => ['ok' => false, 'error' => 'JSON encoding failed: '.$e->getMessage()]], self::JSON)."\n";
+            $error = ['ok' => false, 'error' => 'JSON encoding failed: '.$e->getMessage()];
+            $line = self::MARK.json_encode(['n' => $this->nonce, 't' => $frame['t'] ?? 'reply', 'seq' => $frame['seq'] ?? null, 'r' => $error], self::JSON)."\n";
         }
         if (null !== $this->out) {
             ($this->out)($line);

@@ -10,9 +10,9 @@ use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::error::Result;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use crate::error::Result;
 
 /// A stamp type. `CLASS` must be the PHP FQCN: PHP refuses headers naming unknown classes.
 pub trait Stamp: Serialize + DeserializeOwned + Clone + fmt::Debug + Send + Sync + 'static {
@@ -113,7 +113,11 @@ impl Stamps {
     /// Every stamp of type `S`, oldest first.
     pub fn all<S: Stamp>(&self) -> Vec<&S> {
         self.group(S::CLASS)
-            .map(|v| v.iter().filter_map(|s| s.0.as_any().downcast_ref::<S>()).collect())
+            .map(|v| {
+                v.iter()
+                    .filter_map(|s| s.0.as_any().downcast_ref::<S>())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 

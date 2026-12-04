@@ -28,8 +28,13 @@ pub enum PhpControl {
 }
 
 impl PhpControl {
-    pub const ALL: [PhpControl; 5] =
-        [Self::ResetServices, Self::RebootKernel, Self::ClearCache, Self::OpcacheReset, Self::RestartEngine];
+    pub const ALL: [PhpControl; 5] = [
+        Self::ResetServices,
+        Self::RebootKernel,
+        Self::ClearCache,
+        Self::OpcacheReset,
+        Self::RestartEngine,
+    ];
 
     /// The operation's name (`reset_services`, `reboot_kernel`, `clear_cache`,
     /// `opcache_reset`, `restart_engine`).

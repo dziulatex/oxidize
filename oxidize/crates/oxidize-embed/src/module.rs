@@ -39,27 +39,32 @@ pub fn module(module: ModuleBuilder) -> ModuleBuilder {
 }
 
 /// Scope controller (glue `scope.php`): blocks until Rust sends the next call
-/// of the scope this thread serves; `null` ends the scope.
+/// of the scope this thread serves; `null` ends the scope. Every scope
+/// function needs the scope's nonce (from its meta): other PHP code on the
+/// thread cannot take the scope's calls or forge its answers.
 #[php_function]
-pub fn oxidize_embed_next() -> Option<String> {
-    crate::scope::next_call()
+pub fn oxidize_embed_next(nonce: String) -> Option<String> {
+    crate::scope::next_call(&nonce)
 }
 
 /// Scope controller: the envelope answering the last call.
 #[php_function]
-pub fn oxidize_embed_reply(json: String) {
-    crate::scope::send(crate::scope::ScopeMsg::Reply(json));
+pub fn oxidize_embed_reply(json: String, nonce: String) -> bool {
+    crate::scope::send(crate::scope::ScopeMsg::Reply(json), &nonce)
 }
 
 /// Scope controller: the scope is authorized (`{"user": ..}`).
 #[php_function]
-pub fn oxidize_embed_opened(json: String) {
-    crate::scope::send(crate::scope::ScopeMsg::Opened(json));
+pub fn oxidize_embed_opened(json: String, nonce: String) -> bool {
+    crate::scope::send(crate::scope::ScopeMsg::Opened(json), &nonce)
 }
 
 unsafe extern "C" {
     static mut php_embed_module: sapi_module_struct;
-    fn php_module_startup(sf: *mut sapi_module_struct, additional_module: *mut zend_module_entry) -> zend_result;
+    fn php_module_startup(
+        sf: *mut sapi_module_struct,
+        additional_module: *mut zend_module_entry,
+    ) -> zend_result;
 }
 
 unsafe extern "C" fn startup_with_oxidize(sapi: *mut sapi_module_struct) -> c_int {

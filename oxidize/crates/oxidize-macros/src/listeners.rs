@@ -2,29 +2,58 @@
 
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
-use syn::{parse::Parser, punctuated::Punctuated, Expr, ExprLit, FnArg, ItemFn, Lit, LitStr, MetaNameValue, Token};
+use syn::{
+    parse::Parser, punctuated::Punctuated, Expr, ExprLit, FnArg, ItemFn, Lit, LitStr,
+    MetaNameValue, Token,
+};
 
 pub fn expand(attr: TokenStream2, func: ItemFn) -> syn::Result<TokenStream2> {
     let parser = Punctuated::<MetaNameValue, Token![,]>::parse_terminated;
     let mut event: Option<LitStr> = None;
     let mut priority: i32 = 0;
     for nv in parser.parse2(attr)? {
-        let key = nv.path.get_ident().map(ToString::to_string).unwrap_or_default();
+        let key = nv
+            .path
+            .get_ident()
+            .map(ToString::to_string)
+            .unwrap_or_default();
         match (key.as_str(), &nv.value) {
-            ("event", Expr::Lit(ExprLit { lit: Lit::Str(s), .. })) => event = Some(s.clone()),
+            (
+                "event",
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }),
+            ) => event = Some(s.clone()),
             ("priority", value) => priority = crate::parse_i32(value)?,
-            _ => return Err(syn::Error::new_spanned(&nv, "expected `event = \"...\"` or `priority = <int>`")),
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    &nv,
+                    "expected `event = \"...\"` or `priority = <int>`",
+                ))
+            }
         }
     }
-    let event = event.ok_or_else(|| syn::Error::new(proc_macro2::Span::call_site(), "missing `event = \"kernel.request\"`"))?;
+    let event = event.ok_or_else(|| {
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "missing `event = \"kernel.request\"`",
+        )
+    })?;
     let fn_name = func.sig.ident.clone();
     let name = LitStr::new(&fn_name.to_string(), fn_name.span());
     let wrapper = format_ident!("__oxidize_listener_{}", fn_name);
     let takes_ctx = func.sig.inputs.len() == 2;
     if func.sig.inputs.is_empty() || func.sig.inputs.len() > 2 {
-        return Err(syn::Error::new_spanned(&func.sig, "a listener takes the event and optionally `&Ctx`"));
+        return Err(syn::Error::new_spanned(
+            &func.sig,
+            "a listener takes the event and optionally `&Ctx`",
+        ));
     }
-    let call = if takes_ctx { quote!(#fn_name(__ev, __ctx)) } else { quote!(#fn_name(__ev)) };
+    let call = if takes_ctx {
+        quote!(#fn_name(__ev, __ctx))
+    } else {
+        quote!(#fn_name(__ev))
+    };
     let (variant, sig, body) = match event.value().as_str() {
         "kernel.request" => (
             quote!(Request),
@@ -80,4 +109,3 @@ pub fn expand(attr: TokenStream2, func: ItemFn) -> syn::Result<TokenStream2> {
         }
     })
 }
-

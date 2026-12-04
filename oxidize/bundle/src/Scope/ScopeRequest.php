@@ -6,6 +6,7 @@ namespace Oxidize\Bundle\Scope;
 
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Turns the php-fpm scope request (`PUT /_oxidize/scope`) back into the real
@@ -57,17 +58,53 @@ final class ScopeRequest
     }
 
     /**
+     * Whether Symfony sees another method than the one Rust routed and
+     * evaluated `access_control` with: `X-HTTP-Method-Override`, or `_method`
+     * (body or query) with `framework.http_method_override`, on a POST. The
+     * firewall would then authorize, say, a PATCH while Rust runs its POST
+     * handler (security review 2 HIGH 1): such a request is refused. An
+     * override Symfony rejects as invalid counts as one.
+     */
+    public static function methodOverridden(Request $request): bool
+    {
+        try {
+            return $request->getMethod() !== $request->getRealMethod();
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
+    /** The refusal of a native request whose method is overridden (400). */
+    public static function methodOverrideRefusal(): Response
+    {
+        return new Response(
+            'HTTP method override (X-HTTP-Method-Override, _method) is not supported on native Rust routes',
+            400,
+            ['Content-Type' => 'text/plain; charset=utf-8'],
+        );
+    }
+
+    /**
      * Parses a multipart/form-data body like PHP does for $_POST and $_FILES:
      * nested names (`a[b]`, `list[]`) work; uploads land in temp files.
+     * PHP's limits apply as in PHP's own parser: `file_uploads`,
+     * `max_file_uploads` (later files are ignored, no temp file) and
+     * `upload_max_filesize` (UPLOAD_ERR_INI_SIZE, no temp file).
+     *
+     * @param int|null $maxFiles default: ini `max_file_uploads` (0 when `file_uploads` is off)
+     * @param int|null $maxSize  bytes per file, 0 = no limit; default: ini `upload_max_filesize`
      *
      * @return array{0: array<string, mixed>, 1: array<string, mixed>, 2: list<string>}
      */
-    public static function multipart(string $contentType, string $body): array
+    public static function multipart(string $contentType, string $body, ?int $maxFiles = null, ?int $maxSize = null): array
     {
         if (!preg_match('/boundary="?([^";]+)"?/i', $contentType, $b)) {
             return [[], [], []];
         }
+        $maxFiles ??= filter_var(\ini_get('file_uploads'), \FILTER_VALIDATE_BOOL) ? (int) \ini_get('max_file_uploads') : 0;
+        $maxSize ??= self::iniBytes((string) \ini_get('upload_max_filesize'));
         $pairs = $filePairs = $uploaded = $paths = [];
+        $fileParts = 0;
         foreach (explode('--'.$b[1], $body) as $part) {
             if ('' === trim($part) || str_starts_with($part, '--')) {
                 continue;
@@ -91,10 +128,18 @@ final class ScopeRequest
                 continue;
             }
             if (preg_match('/\bfilename="([^"]*)"/i', $disposition, $f)) {
-                $path = (string) tempnam(sys_get_temp_dir(), 'oxs');
-                file_put_contents($path, $content);
-                $paths[] = $path;
-                $uploaded[] = new UploadedFile($path, $f[1], $headers['content-type'] ?? 'application/octet-stream', \UPLOAD_ERR_OK, true);
+                if (++$fileParts > $maxFiles) {
+                    continue; // like PHP: "Maximum number of allowable file uploads has been exceeded"
+                }
+                $type = $headers['content-type'] ?? 'application/octet-stream';
+                if ($maxSize > 0 && \strlen($content) > $maxSize) {
+                    $uploaded[] = new UploadedFile('', $f[1], $type, \UPLOAD_ERR_INI_SIZE, true);
+                } else {
+                    $path = (string) tempnam(sys_get_temp_dir(), 'oxs');
+                    file_put_contents($path, $content);
+                    $paths[] = $path;
+                    $uploaded[] = new UploadedFile($path, $f[1], $type, \UPLOAD_ERR_OK, true);
+                }
                 $filePairs[] = rawurlencode($n[1]).'='.(\count($uploaded) - 1);
             } else {
                 $pairs[] = rawurlencode($n[1]).'='.rawurlencode($content);
@@ -108,5 +153,19 @@ final class ScopeRequest
         });
 
         return [$fields, $files, $paths];
+    }
+
+    /** An ini size (`2M`, `512K`, `1G`, `100`) in bytes, as PHP reads it. */
+    public static function iniBytes(string $value): int
+    {
+        $value = trim($value);
+        $n = (int) $value;
+
+        return match (strtolower(substr($value, -1))) {
+            'g' => $n * 1024 ** 3,
+            'm' => $n * 1024 ** 2,
+            'k' => $n * 1024,
+            default => $n,
+        };
     }
 }

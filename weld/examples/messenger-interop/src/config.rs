@@ -23,7 +23,12 @@ impl InteropConfig {
         #[env("default:interop.php_dsn:INTEROP_PHP_DSN")] php_dsn: String,
         #[env("default:interop.failed_dsn:INTEROP_FAILED_DSN")] failed_dsn: String,
     ) -> Self {
-        InteropConfig { database_url, rust_dsn, php_dsn, failed_dsn }
+        InteropConfig {
+            database_url,
+            rust_dsn,
+            php_dsn,
+            failed_dsn,
+        }
     }
 }
 

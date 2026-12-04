@@ -1,0 +1,6 @@
+# Guide step 5: every #[route] of the loaded extension. The Rust paths carry
+# their own /{_locale} prefix (an import `prefix:` here would apply in mode A
+# only: the mode B server routes the paths as written in Rust).
+oxidize:
+    resource: .
+    type: oxidize

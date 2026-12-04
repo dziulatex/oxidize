@@ -43,13 +43,17 @@ fn php_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, St
     match MapOrSeq::deserialize(d)? {
         MapOrSeq::Map(m) => Ok(m),
         MapOrSeq::Seq(v) if v.is_empty() => Ok(BTreeMap::new()),
-        MapOrSeq::Seq(_) => Err(serde::de::Error::custom("expected a map of strings, got a non-empty list")),
+        MapOrSeq::Seq(_) => Err(serde::de::Error::custom(
+            "expected a map of strings, got a non-empty list",
+        )),
     }
 }
 
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(&name.to_ascii_lowercase()).map(String::as_str)
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
     }
 
     pub fn query(&self, name: &str) -> Option<&str> {
@@ -68,8 +72,9 @@ impl Request {
             .params
             .get(name)
             .ok_or_else(|| HttpError::new(500, format!("Route parameter \"{name}\" is missing")))?;
-        raw.parse()
-            .map_err(|_| HttpError::new(404, format!("Invalid value for route parameter \"{name}\"")))
+        raw.parse().map_err(|_| {
+            HttpError::new(404, format!("Invalid value for route parameter \"{name}\""))
+        })
     }
 }
 
@@ -84,7 +89,11 @@ pub struct Response {
 
 impl Response {
     pub fn new(status: u16, body: impl Into<Body>) -> Self {
-        Self { status, headers: BTreeMap::new(), body: body.into() }
+        Self {
+            status,
+            headers: BTreeMap::new(),
+            body: body.into(),
+        }
     }
 
     pub fn with_header(mut self, name: &str, value: impl Into<String>) -> Self {
@@ -106,7 +115,10 @@ pub struct HttpError {
 
 impl HttpError {
     pub fn new(status: u16, message: impl Into<String>) -> Self {
-        Self { status, message: message.into() }
+        Self {
+            status,
+            message: message.into(),
+        }
     }
 
     pub fn not_found(message: impl Into<String>) -> Self {
@@ -122,9 +134,48 @@ impl std::fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+/// Whether internal error details (PHP exception messages, SQL, transport
+/// errors) may be sent to clients: `OXIDIZE_DEBUG_ERRORS` set to `1`, `true`,
+/// `yes` or `on` in the process environment. Off by default; the detail is
+/// always written to stderr (the PHP/server log).
+pub fn debug_errors() -> bool {
+    std::env::var("OXIDIZE_DEBUG_ERRORS")
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}
+
+impl HttpError {
+    /// A 500 for a failed service call: the detail is logged and only sent to
+    /// the client when `debug` is set (see [`debug_errors`]).
+    pub fn from_service_error(e: &crate::ServiceError, debug: bool) -> Self {
+        let detail = e.to_string();
+        // A PHP fatal error or exit() is reported by PHP itself, and the
+        // handler's response is discarded anyway: logging it again is noise.
+        if !matches!(e, crate::ServiceError::Fatal(_)) {
+            crate::log::error(&detail);
+        }
+        HttpError::new(
+            500,
+            if debug {
+                detail
+            } else {
+                "Internal Server Error".to_string()
+            },
+        )
+    }
+}
+
+/// `?` on a service call in a handler: a generic 500 unless
+/// `OXIDIZE_DEBUG_ERRORS` is on, so Doctrine SQL, file paths or internal
+/// endpoint replies never reach the client.
 impl From<crate::ServiceError> for HttpError {
     fn from(e: crate::ServiceError) -> Self {
-        HttpError::new(500, e.to_string())
+        HttpError::from_service_error(&e, debug_errors())
     }
 }
 
@@ -179,5 +230,47 @@ impl<T: IntoResponse, E: Into<HttpError>> IntoResponse for Result<T, E> {
             Ok(v) => v.into_response(),
             Err(e) => e.into().into_response(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ServiceError;
+
+    fn failed_call() -> ServiceError {
+        ServiceError::Call {
+            id: "App\\Repo".into(),
+            method: "find".into(),
+            message: "Doctrine\\DBAL\\Exception: SQLSTATE[42S02]: SELECT * FROM secret_table"
+                .into(),
+        }
+    }
+
+    #[test]
+    fn service_error_body_is_generic_without_debug() {
+        let res = HttpError::from_service_error(&failed_call(), false).into_response();
+        assert_eq!(res.status, 500);
+        assert_eq!(
+            res.body.as_str(),
+            Some(r#"{"error":"Internal Server Error"}"#)
+        );
+    }
+
+    #[test]
+    fn service_error_body_carries_the_detail_with_debug() {
+        let res = HttpError::from_service_error(&failed_call(), true).into_response();
+        assert_eq!(res.status, 500);
+        assert!(
+            res.body.as_str().unwrap().contains("SQLSTATE[42S02]"),
+            "{:?}",
+            res.body
+        );
+    }
+
+    #[test]
+    fn explicit_http_errors_keep_their_message() {
+        let res = HttpError::new(422, "name is required").into_response();
+        assert_eq!(res.body.as_str(), Some(r#"{"error":"name is required"}"#));
     }
 }

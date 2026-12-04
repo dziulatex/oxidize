@@ -85,7 +85,9 @@ impl HandlerDescriptor {
                 let f = Arc::clone(&f);
                 let msg = env.message_as::<M>().cloned();
                 Box::pin(async move {
-                    let msg = msg.ok_or_else(|| HandlerError::new("handler received another message type"))?;
+                    let msg = msg.ok_or_else(|| {
+                        HandlerError::new("handler received another message type")
+                    })?;
                     f(msg).await.into_handler_result()
                 })
             }),
@@ -93,7 +95,11 @@ impl HandlerDescriptor {
     }
 
     /// A handler from an already type-erased call (used by `#[as_message_handler]`).
-    pub fn erased(name: impl Into<String>, handles: &'static str, handler: Arc<dyn ErasedHandler>) -> Self {
+    pub fn erased(
+        name: impl Into<String>,
+        handles: &'static str,
+        handler: Arc<dyn ErasedHandler>,
+    ) -> Self {
         HandlerDescriptor {
             name: name.into(),
             handles,
@@ -142,7 +148,10 @@ impl<T: Serialize, E: Into<HandlerError>> IntoHandlerResult for Result<T, E> {
 /// Erases a handler closure; the bound gives the closure its higher-ranked signature.
 pub fn erase<F>(f: F) -> Arc<dyn ErasedHandler>
 where
-    F: for<'a> Fn(&'a Envelope) -> BoxFuture<'a, Result<Value, HandlerError>> + Send + Sync + 'static,
+    F: for<'a> Fn(&'a Envelope) -> BoxFuture<'a, Result<Value, HandlerError>>
+        + Send
+        + Sync
+        + 'static,
 {
     Arc::new(f)
 }
@@ -180,7 +189,10 @@ impl HandlersLocator {
     }
 
     /// Adds the handlers of services (e.g. Weld's `messenger.message_handler` iterator).
-    pub fn with_providers(mut self, providers: impl IntoIterator<Item = Arc<dyn HandlerProvider>>) -> Self {
+    pub fn with_providers(
+        mut self,
+        providers: impl IntoIterator<Item = Arc<dyn HandlerProvider>>,
+    ) -> Self {
         for p in providers {
             for d in p.message_handlers() {
                 self.add(d);
@@ -203,7 +215,11 @@ impl HandlersLocator {
 
     /// Handlers for this envelope on `bus`, honouring `from_transport` against the
     /// `ReceivedStamp`, by descending priority.
-    pub fn handlers_for<'a>(&'a self, envelope: &'a Envelope, bus: &'a str) -> impl Iterator<Item = &'a HandlerDescriptor> + 'a {
+    pub fn handlers_for<'a>(
+        &'a self,
+        envelope: &'a Envelope,
+        bus: &'a str,
+    ) -> impl Iterator<Item = &'a HandlerDescriptor> + 'a {
         let class = envelope.message().php_class().to_owned();
         let received = envelope
             .last::<crate::stamps::ReceivedStamp>()

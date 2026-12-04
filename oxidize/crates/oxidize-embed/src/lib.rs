@@ -66,6 +66,9 @@ pub struct EmbedConfig {
     /// `PHP_SAPI`; `embed` by default. OPcache only runs under the SAPI
     /// names it knows (`fpm-fcgi`, `frankenphp`, ...), never under `embed`.
     pub sapi_name: Option<String>,
+    /// Jobs (requests, scopes, service calls) that may wait for a PHP thread;
+    /// more are refused with [`EmbedError::Busy`]. Default 1024.
+    pub queue: usize,
 }
 
 impl EmbedConfig {
@@ -80,6 +83,7 @@ impl EmbedConfig {
             stack_size: 64 * 1024 * 1024,
             threads: 0,
             sapi_name: None,
+            queue: 1024,
         }
     }
 
@@ -107,13 +111,21 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
     /// `REMOTE_ADDR`; `127.0.0.1` when empty.
     pub remote_addr: String,
+    /// `REMOTE_PORT`.
+    pub remote_port: u16,
     /// Sets `HTTPS=on`.
     pub https: bool,
 }
 
 impl HttpRequest {
     pub fn new(method: &str, uri: &str, headers: Vec<(String, String)>, body: Vec<u8>) -> Self {
-        Self { method: method.into(), uri: uri.into(), headers, body, ..Self::default() }
+        Self {
+            method: method.into(),
+            uri: uri.into(),
+            headers,
+            body,
+            ..Self::default()
+        }
     }
 }
 
@@ -128,12 +140,18 @@ pub struct HttpReply {
 impl HttpReply {
     /// The first header with this name (case-insensitive).
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
     /// Every header with this name (case-insensitive), e.g. all `Set-Cookie`s.
     pub fn headers_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.headers.iter().filter(move |(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .filter(move |(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
     /// A plain 500, for turning an [`EmbedError`] into a response.
@@ -164,6 +182,13 @@ pub enum EmbedError {
     OnPhpThread,
     /// The scope was already finished (or ended by an error).
     ScopeEnded,
+    /// No PHP thread opened the scope within the timeout given to
+    /// [`PhpWorker::open_scope_within`].
+    OpenTimeout(std::time::Duration),
+    /// The scope hit its time limit ([`ScopeRequest::max_duration`]) and was ended.
+    TimeLimit(std::time::Duration),
+    /// Too many jobs wait for a PHP thread ([`EmbedConfig::queue`]).
+    Busy,
 }
 
 impl std::fmt::Display for EmbedError {
@@ -177,6 +202,20 @@ impl std::fmt::Display for EmbedError {
             Self::Stopped => write!(f, "the PHP worker threads have stopped"),
             Self::OnPhpThread => write!(f, "blocking PhpWorker call from a PHP thread (deadlock)"),
             Self::ScopeEnded => write!(f, "the PHP request scope has ended"),
+            Self::OpenTimeout(t) => write!(
+                f,
+                "no PHP thread opened the request scope within {} ms",
+                t.as_millis()
+            ),
+            Self::TimeLimit(t) => write!(
+                f,
+                "the request scope hit its time limit ({} ms, OXIDIZE_SCOPE_MAX_MS) and was ended",
+                t.as_millis()
+            ),
+            Self::Busy => write!(
+                f,
+                "too many requests wait for a PHP thread (the job queue is full)"
+            ),
         }
     }
 }

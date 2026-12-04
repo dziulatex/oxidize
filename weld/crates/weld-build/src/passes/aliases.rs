@@ -1,8 +1,9 @@
 //! Default autowiring aliases for traits (Symfony: an interface alias is registered
 //! for `#[AsAlias]`, or when exactly one service implements the interface).
-//! Implicit aliases are limited to traits declared in the scanned crate.
+//! Implicit aliases are limited to traits declared in the scanned crate. Each
+//! instantiation of a generic trait (`Handler<A>`, `Handler<B>`) is its own trait.
 
-use crate::definition::ContainerDefinition;
+use crate::definition::{generics, ContainerDefinition};
 use crate::error::BuildError;
 use std::collections::BTreeMap;
 
@@ -13,6 +14,7 @@ pub fn register_aliases(c: &mut ContainerDefinition) -> Result<(), Vec<BuildErro
     // trait path → (implementing service ids, ids marked #[as_alias] without name)
     let mut by_trait: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
     let mut named = Vec::new();
+    let mut patterns: Vec<(String, String)> = Vec::new();
     for imp in &c.trait_impls {
         let Some(id) = c.id_for_class(&imp.type_path).map(str::to_owned) else {
             continue;
@@ -22,12 +24,25 @@ pub fn register_aliases(c: &mut ContainerDefinition) -> Result<(), Vec<BuildErro
         if c.definitions[&id].decorates.is_some() || c.definitions[&id].is_abstract {
             continue;
         }
+        // A generic impl (`impl<E> Listener<E> for X`) gives no alias of its own, but
+        // counts as an implementor of every concrete instantiation (below).
+        if generics::is_pattern(&imp.trait_path) {
+            patterns.push((imp.trait_path.clone(), id));
+            continue;
+        }
         let entry = by_trait.entry(imp.trait_path.clone()).or_default();
         entry.0.push(id.clone());
         match &imp.alias {
             Some(None) => entry.1.push(id),
             Some(Some(name)) => named.push((c.named_alias_id(&imp.trait_path, name), id)),
             None => {}
+        }
+    }
+    for (trait_path, (impls, _)) in by_trait.iter_mut() {
+        for (pattern, id) in &patterns {
+            if generics::matches(pattern, trait_path) && !impls.contains(id) {
+                impls.push(id.clone());
+            }
         }
     }
     for (alias, id) in named {
@@ -124,6 +139,35 @@ mod tests {
         let mut c = container(&[("A", Some(None)), ("B", Some(None))]);
         let e = register_aliases(&mut c).unwrap_err();
         assert!(e[0].to_string().contains("more than one #[as_alias]"));
+    }
+
+    #[test]
+    fn each_instantiation_of_a_generic_trait_gets_its_own_alias() {
+        let mut c = container(&[("A", None), ("B", None), ("C", Some(Some("fast")))]);
+        c.trait_impls[0].trait_path = "crate::H<crate::E1>".into();
+        c.trait_impls[1].trait_path = "crate::H<crate::E2>".into();
+        c.trait_impls[2].trait_path = "crate::H<crate::E2>".into();
+        register_aliases(&mut c).unwrap();
+        assert_eq!(c.aliases["app::H<app::E1>"], "app::A");
+        // B and C both implement H<E2>: ambiguous, no default alias; C's named alias stays.
+        assert!(!c.aliases.contains_key("app::H<app::E2>"));
+        assert_eq!(c.aliases["app::H<app::E2> fast"], "app::C");
+    }
+
+    #[test]
+    fn generic_impls_count_for_every_instantiation_but_alias_none() {
+        let mut c = container(&[("A", None), ("B", None)]);
+        c.trait_impls[0].trait_path = "crate::H<crate::E1>".into();
+        c.trait_impls[1].trait_path = "crate::H<_>".into();
+        register_aliases(&mut c).unwrap();
+        // B implements H<E1> too, so H<E1> is ambiguous; H<_> is never an alias.
+        assert!(c.aliases.is_empty());
+        let mut c = container(&[("A", Some(None)), ("B", None)]);
+        c.trait_impls[0].trait_path = "crate::H<crate::E1>".into();
+        c.trait_impls[1].trait_path = "crate::H<_>".into();
+        register_aliases(&mut c).unwrap();
+        assert_eq!(c.aliases["app::H<app::E1>"], "app::A");
+        assert_eq!(c.aliases.len(), 1);
     }
 
     #[test]

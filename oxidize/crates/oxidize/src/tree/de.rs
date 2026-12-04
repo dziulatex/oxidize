@@ -7,8 +7,35 @@ use serde::forward_to_deserialize_any;
 
 /// Strings and keys are borrowed from the host when the target allows it.
 /// An empty array is both an empty seq and an empty map, whichever the
-/// target asks for; any array asked for as a map is a map.
-pub struct NodeDeserializer<'a>(pub &'a dyn Node<'a>);
+/// target asks for; any array asked for as a map is a map. Arrays nested
+/// deeper than [`MAX_DEPTH`] are refused (an error, not a stack overflow):
+/// a PHP array can hold a reference to itself.
+pub struct NodeDeserializer<'a> {
+    node: &'a dyn Node<'a>,
+    /// Arrays around `node`.
+    depth: usize,
+}
+
+/// How deeply arrays may nest in a value read from the host: serde_json's
+/// own recursion limit, so the same values pass as on the JSON paths
+/// (php-fpm replies, Messenger), and well within any thread's stack.
+pub const MAX_DEPTH: usize = 128;
+
+impl<'a> NodeDeserializer<'a> {
+    pub fn new(node: &'a dyn Node<'a>) -> Self {
+        Self { node, depth: 0 }
+    }
+
+    /// The depth of this array's elements, or the error past [`MAX_DEPTH`].
+    fn enter(&self) -> Result<usize, Error> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Error(format!(
+                "arrays nested more than {MAX_DEPTH} levels deep (an array that contains itself?)"
+            )));
+        }
+        Ok(self.depth + 1)
+    }
+}
 
 /// Decimal text of an integer key, in a stack buffer (no allocation).
 fn format_long(i: i64, buf: &mut [u8; 20]) -> &str {
@@ -38,31 +65,45 @@ impl<'de> de::Deserializer<'de> for NodeDeserializer<'de> {
     type Error = Error;
 
     fn deserialize_any<V: Visitor<'de>>(self, v: V) -> Result<V::Value, Error> {
-        match self.0.get() {
+        match self.node.get() {
             Scalar::Null => v.visit_unit(),
             Scalar::Bool(b) => v.visit_bool(b),
             Scalar::Long(i) => v.visit_i64(i),
             Scalar::Double(d) => v.visit_f64(d),
             Scalar::Str(s) => v.visit_borrowed_str(s),
             Scalar::Bytes(b) => v.visit_borrowed_bytes(b),
-            Scalar::Array if self.0.is_list() => v.visit_seq(Seq { node: self.0, pos: 0 }),
-            Scalar::Array => v.visit_map(Map { node: self.0, pos: 0, value: None }),
-            Scalar::Unsupported(what) => {
-                Err(Error(format!("cannot convert a PHP {what} to a Rust value (normalize it first)")))
-            }
+            Scalar::Array if self.node.is_list() => v.visit_seq(Seq {
+                node: self.node,
+                pos: 0,
+                depth: self.enter()?,
+            }),
+            Scalar::Array => v.visit_map(Map {
+                node: self.node,
+                pos: 0,
+                value: None,
+                depth: self.enter()?,
+            }),
+            Scalar::Unsupported(what) => Err(Error(format!(
+                "cannot convert a PHP {what} to a Rust value (normalize it first)"
+            ))),
         }
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, v: V) -> Result<V::Value, Error> {
-        match self.0.get() {
+        match self.node.get() {
             Scalar::Null => v.visit_none(),
             _ => v.visit_some(self),
         }
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, v: V) -> Result<V::Value, Error> {
-        match self.0.get() {
-            Scalar::Array => v.visit_map(Map { node: self.0, pos: 0, value: None }),
+        match self.node.get() {
+            Scalar::Array => v.visit_map(Map {
+                node: self.node,
+                pos: 0,
+                value: None,
+                depth: self.enter()?,
+            }),
             _ => self.deserialize_any(v),
         }
     }
@@ -76,7 +117,11 @@ impl<'de> de::Deserializer<'de> for NodeDeserializer<'de> {
         self.deserialize_map(v)
     }
 
-    fn deserialize_newtype_struct<V: Visitor<'de>>(self, _name: &'static str, v: V) -> Result<V::Value, Error> {
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        v: V,
+    ) -> Result<V::Value, Error> {
         v.visit_newtype_struct(self)
     }
 
@@ -87,9 +132,11 @@ impl<'de> de::Deserializer<'de> for NodeDeserializer<'de> {
         v: V,
     ) -> Result<V::Value, Error> {
         // Unit variants as strings (also PHP backed enums after normalization).
-        match self.0.get() {
+        match self.node.get() {
             Scalar::Str(s) => BorrowedStrDeserializer::new(s).deserialize_enum(name, variants, v),
-            Scalar::Bytes(b) => StringDeserializer::new(lossy(b)).deserialize_enum(name, variants, v),
+            Scalar::Bytes(b) => {
+                StringDeserializer::new(lossy(b)).deserialize_enum(name, variants, v)
+            }
             _ => Err(Error("expected a string for an enum value".into())),
         }
     }
@@ -122,8 +169,11 @@ impl<'de> de::Deserializer<'de> for KeyDeserializer<'de> {
     ) -> Result<V::Value, Error> {
         match self.0 {
             KeyRef::Str(s) => BorrowedStrDeserializer::new(s).deserialize_enum(name, variants, v),
-            KeyRef::Bytes(b) => StringDeserializer::new(lossy(b)).deserialize_enum(name, variants, v),
-            KeyRef::Long(i) => StrDeserializer::new(format_long(i, &mut [0; 20])).deserialize_enum(name, variants, v),
+            KeyRef::Bytes(b) => {
+                StringDeserializer::new(lossy(b)).deserialize_enum(name, variants, v)
+            }
+            KeyRef::Long(i) => StrDeserializer::new(format_long(i, &mut [0; 20]))
+                .deserialize_enum(name, variants, v),
         }
     }
 
@@ -137,13 +187,23 @@ impl<'de> de::Deserializer<'de> for KeyDeserializer<'de> {
 struct Seq<'a> {
     node: &'a dyn Node<'a>,
     pos: u32,
+    /// Depth of the elements.
+    depth: usize,
 }
 
 impl<'de> SeqAccess<'de> for Seq<'de> {
     type Error = Error;
-    fn next_element_seed<T: DeserializeSeed<'de>>(&mut self, seed: T) -> Result<Option<T::Value>, Error> {
+    fn next_element_seed<T: DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Error> {
         match self.node.next(&mut self.pos) {
-            Some((_, child)) => seed.deserialize(NodeDeserializer(child)).map(Some),
+            Some((_, node)) => seed
+                .deserialize(NodeDeserializer {
+                    node,
+                    depth: self.depth,
+                })
+                .map(Some),
             None => Ok(None),
         }
     }
@@ -153,11 +213,16 @@ struct Map<'a> {
     node: &'a dyn Node<'a>,
     pos: u32,
     value: Option<&'a dyn Node<'a>>,
+    /// Depth of the values.
+    depth: usize,
 }
 
 impl<'de> MapAccess<'de> for Map<'de> {
     type Error = Error;
-    fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Error> {
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Error> {
         match self.node.next(&mut self.pos) {
             Some((k, child)) => {
                 self.value = Some(child);
@@ -167,7 +232,13 @@ impl<'de> MapAccess<'de> for Map<'de> {
         }
     }
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Error> {
-        let child = self.value.take().ok_or_else(|| Error("value requested before key".into()))?;
-        seed.deserialize(NodeDeserializer(child))
+        let node = self
+            .value
+            .take()
+            .ok_or_else(|| Error("value requested before key".into()))?;
+        seed.deserialize(NodeDeserializer {
+            node,
+            depth: self.depth,
+        })
     }
 }

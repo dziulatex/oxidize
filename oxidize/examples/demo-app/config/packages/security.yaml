@@ -16,3 +16,12 @@ security:
         main:
             stateless: true
             http_basic: ~
+    # Covers a native route without #[is_granted] (security E2E, rust/src/security_demo.rs).
+    access_control:
+        - { path: ^/rust/reports, roles: ROLE_ADMIN }
+        # Only POST is protected: an overridden method (PATCH) must not slip past.
+        - { path: ^/rust/sec/admin-post, methods: [POST], roles: ROLE_ADMIN }
+        # A PUBLIC rule anchored with \z, then a protected prefix: a path with a
+        # decoded line break (/rust/sec/pub/abc%0A) must reach the second rule.
+        - { path: '^/rust/sec/pub/[a-z]+\z', roles: PUBLIC_ACCESS }
+        - { path: ^/rust/sec/pub, roles: ROLE_ADMIN }

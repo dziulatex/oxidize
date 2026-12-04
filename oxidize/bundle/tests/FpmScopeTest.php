@@ -7,6 +7,7 @@ namespace Oxidize\Bundle\Tests;
 use Oxidize\Bundle\Bridge\ServiceBridge;
 use Oxidize\Bundle\EventListener\FpmScopeListener;
 use Oxidize\Bundle\Scope\ScopeChannel;
+use Oxidize\Bundle\Scope\ScopeInputStream;
 use Oxidize\Bundle\Scope\ScopeRequest;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -18,6 +19,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
+use Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorage;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\Event\TerminateEvent;
@@ -28,6 +30,13 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 /** php-fpm request scopes: the channel, the request rebuild and the listener. */
 final class FpmScopeTest extends TestCase
 {
+    private const NONCE = '0123456789abcdef0123456789abcdef';
+
+    protected function tearDown(): void
+    {
+        ScopeInputStream::uninstall();
+    }
+
     /** @return resource */
     private static function input(string ...$frames)
     {
@@ -81,10 +90,11 @@ final class FpmScopeTest extends TestCase
         $base = ob_get_level();
         $c = new ScopeChannel(self::input(), static function (string $line) use (&$out) { $out .= $line; }, $base);
         try {
+            $c->bind(self::NONCE);
             $c->start();
             $c->write(['t' => 'opened', 'user' => null]);
             echo "Warning: something\n";
-            $c->write(['t' => 'reply', 'r' => ['ok' => true, 'value' => "a\nb\x1ec", 'f' => 1.0]]);
+            $c->write(['t' => 'reply', 'seq' => 1, 'r' => ['ok' => true, 'value' => "a\nb\x1ec", 'f' => 1.0]]);
         } finally {
             while (ob_get_level() > $base) {
                 ob_end_clean();
@@ -92,7 +102,10 @@ final class FpmScopeTest extends TestCase
         }
         self::assertSame(2, substr_count($out, "\n"), 'newlines inside values are escaped');
         self::assertSame(1, substr_count($out, "\x1e") - 1, 'a 0x1E inside a value is escaped');
-        self::assertSame([['t' => 'opened', 'user' => null], ['t' => 'reply', 'r' => ['ok' => true, 'value' => "a\nb\x1ec", 'f' => 1.0]]], self::frames($out));
+        self::assertSame([
+            ['n' => self::NONCE, 't' => 'opened', 'user' => null],
+            ['n' => self::NONCE, 't' => 'reply', 'seq' => 1, 'r' => ['ok' => true, 'value' => "a\nb\x1ec", 'f' => 1.0]],
+        ], self::frames($out));
         self::assertStringContainsString('"f":1.0', $out, 'floats keep their type');
         self::assertSame(\strlen("Warning: something\n"), $c->dropped());
     }
@@ -100,7 +113,36 @@ final class FpmScopeTest extends TestCase
     public function testChannelMustBeStartedBeforeWriting(): void
     {
         $this->expectException(\LogicException::class);
-        (new ScopeChannel(self::input(), static function () {}))->write(['t' => 'reply']);
+        $c = new ScopeChannel(self::input(), static function () {});
+        $c->bind(self::NONCE);
+        $c->write(['t' => 'reply']);
+    }
+
+    // Security review HIGH 1: frames must carry the nonce of Rust's meta frame.
+    public function testChannelNeverWritesWithoutAValidNonce(): void
+    {
+        foreach ([null, '', 'ABCDEF0123456789abcdef0123456789', self::NONCE."\n", 'x'.self::NONCE] as $bad) {
+            try {
+                (new ScopeChannel(self::input(), static function () {}))->bind($bad);
+                self::fail('accepted nonce '.var_export($bad, true));
+            } catch (\InvalidArgumentException) {
+            }
+        }
+        $c = new ScopeChannel(self::input(), static function () {}, ob_get_level());
+        $c->start();
+        $this->expectException(\LogicException::class);
+        $c->write(['t' => 'opened']);
+    }
+
+    public function testAScopeWithoutANonceNeverOpens(): void
+    {
+        $server = $_SERVER;
+        try {
+            $this->expectException(\InvalidArgumentException::class);
+            $this->scope([json_encode(['method' => 'GET', 'uri' => '/rust/x', 'route' => 'rust_x', 'is_granted' => [], 'protocol' => \Oxidize\Bundle\Protocol::VERSION]), '']);
+        } finally {
+            $_SERVER = $server;
+        }
     }
 
     public function testRebuildRestoresTheRealRequest(): void
@@ -149,6 +191,27 @@ final class FpmScopeTest extends TestCase
         }
     }
 
+    // Security review MEDIUM 7: every file part became a temp file, before the
+    // firewall, whatever max_file_uploads / upload_max_filesize said.
+    public function testMultipartHonoursPhpsUploadLimits(): void
+    {
+        $part = static fn (int $i, string $content) => "--B\r\nContent-Disposition: form-data; name=\"f$i\"; filename=\"$i.txt\"\r\n\r\n$content\r\n";
+        $body = implode('', array_map(static fn ($i) => $part($i, 'x'), range(0, 20)))."--B--\r\n";
+        [, $files, $paths] = ScopeRequest::multipart('multipart/form-data; boundary=B', $body);
+        self::assertSame((int) \ini_get('max_file_uploads'), \count($files), 'default: ini max_file_uploads (20)');
+        self::assertSame(20, \count($paths), 'no temp file for the 21st');
+        array_map('unlink', $paths);
+        [, $files, $paths] = ScopeRequest::multipart('multipart/form-data; boundary=B', $body, 2);
+        self::assertSame(['f0', 'f1'], array_keys($files));
+        array_map('unlink', $paths);
+        $big = $part(0, str_repeat('y', 11)).$part(1, 'small')."--B--\r\n";
+        [, $files, $paths] = ScopeRequest::multipart('multipart/form-data; boundary=B', $big, 20, 10);
+        self::assertSame([\UPLOAD_ERR_INI_SIZE, \UPLOAD_ERR_OK], [$files['f0']->getError(), $files['f1']->getError()]);
+        self::assertCount(1, $paths, 'no temp file for the oversized one');
+        array_map('unlink', $paths);
+        self::assertSame([2097152, 524288, 1073741824, 100, 0], array_map(ScopeRequest::iniBytes(...), ['2M', '512k', '1G', '100', '']));
+    }
+
     public function testRebuildRefusesAnInvalidMetaFrame(): void
     {
         $this->expectException(\InvalidArgumentException::class);
@@ -172,8 +235,8 @@ final class FpmScopeTest extends TestCase
         return new ServiceBridge(new ServiceLocator(['counter' => static fn () => $counter]), null, $stack, null, $checker);
     }
 
-    /** @return array{0: FpmScopeListener, 1: Request, 2: \Closure(): string, 3: HttpKernelInterface} */
-    private function scope(array $frames, array $granted = ['ROLE_USER'], string $given = 's3cret'): array
+    /** @return array{0: FpmScopeListener, 1: Request, 2: \Closure(): string, 3: HttpKernelInterface, 4: RequestEvent} */
+    private function scope(array $frames, array $granted = ['ROLE_USER'], string $given = 's3cret', array $server = []): array
     {
         $out = '';
         $base = ob_get_level();
@@ -182,17 +245,34 @@ final class FpmScopeTest extends TestCase
         $listener = new FpmScopeListener($this->bridge($stack, $granted), 's3cret', static function () use (&$out, $frames, $base) {
             return new ScopeChannel(self::input(...$frames), static function (string $line) use (&$out) { $out .= $line; }, $base);
         });
-        $r = Request::create('/_oxidize/scope', 'PUT', server: ['CONTENT_TYPE' => ScopeChannel::CONTENT_TYPE, 'HTTP_X_OXIDIZE_SCOPE' => $given]);
+        $r = Request::create('/_oxidize/scope', 'PUT', server: ['CONTENT_TYPE' => ScopeChannel::CONTENT_TYPE, 'HTTP_X_OXIDIZE_SCOPE' => $given] + $server);
         $stack->push($r);
         $kernel = $this->createMock(HttpKernelInterface::class);
-        $listener->onRequest(new RequestEvent($kernel, $r, HttpKernelInterface::MAIN_REQUEST));
+        $listener->onRequest($event = new RequestEvent($kernel, $r, HttpKernelInterface::MAIN_REQUEST));
 
-        return [$listener, $r, static function () use (&$out) { return $out; }, $kernel];
+        return [$listener, $r, static function () use (&$out) { return $out; }, $kernel, $event];
     }
 
     private static function meta(array $isGranted = []): string
     {
-        return json_encode(['method' => 'GET', 'uri' => '/rust/x', 'content_type' => null, 'route' => 'rust_x', 'is_granted' => $isGranted]);
+        return json_encode(['method' => 'GET', 'uri' => '/rust/x', 'content_type' => null, 'route' => 'rust_x', 'is_granted' => $isGranted, 'nonce' => self::NONCE, 'protocol' => \Oxidize\Bundle\Protocol::VERSION]);
+    }
+
+    // Symfony Demo case study: the scope presets _controller, so the router
+    // never ran: no _route_params, no _locale (the LocaleListener did nothing).
+    public function testTheRoutesParamsAreSetAsTheRouterWould(): void
+    {
+        $server = $_SERVER;
+        try {
+            $meta = json_decode(self::meta(), true);
+            $meta['params'] = ['_locale' => 'pl', 'id' => '7', 'bad' => ['x']];
+            [, $r] = $this->scope([json_encode($meta), '']);
+            self::assertSame(['_locale' => 'pl', 'id' => '7'], $r->attributes->get('_route_params'));
+            self::assertSame(['pl', '7'], [$r->attributes->get('_locale'), $r->attributes->get('id')]);
+            self::assertFalse($r->attributes->has('bad'));
+        } finally {
+            $_SERVER = $server;
+        }
     }
 
     public function testOnlyTheSecretScopeRequestIsTouched(): void
@@ -211,6 +291,51 @@ final class FpmScopeTest extends TestCase
         } finally {
             $_SERVER = $server;
         }
+    }
+
+    // Security review 2 HIGH 1: access_control {^/rust/admin, methods: [POST],
+    // ROLE_ADMIN}; anonymous `POST /rust/admin/delete` with
+    // `X-HTTP-Method-Override: PATCH` (or `_method=PATCH` with
+    // framework.http_method_override): Rust guarded the POST, Symfony saw
+    // PATCH, no rule matched, the scope opened and the POST handler ran
+    // anonymously. Now the scope is refused (400) before the firewall runs.
+    public function testAnOverriddenMethodNeverOpensTheScope(): void
+    {
+        $server = $_SERVER;
+        $meta = static function (string $method, string $uri = '/rust/admin/delete', ?string $type = null): string {
+            return json_encode(['method' => $method, 'uri' => $uri, 'content_type' => $type, 'route' => 'rust_x', 'is_granted' => [], 'nonce' => self::NONCE, 'protocol' => \Oxidize\Bundle\Protocol::VERSION]);
+        };
+        try {
+            // The header works whatever framework.http_method_override says.
+            $this->assertRefused($this->scope([$meta('POST'), ''], server: ['HTTP_X_HTTP_METHOD_OVERRIDE' => 'PATCH']));
+            // An invalid override (Symfony throws on it) is refused too.
+            $this->assertRefused($this->scope([$meta('POST'), ''], server: ['HTTP_X_HTTP_METHOD_OVERRIDE' => 'PA TCH']));
+            Request::enableHttpMethodParameterOverride();
+            $this->assertRefused($this->scope([$meta('POST', '/rust/admin/delete', 'application/x-www-form-urlencoded'), '_method=PATCH']));
+            $this->assertRefused($this->scope([$meta('POST', '/rust/admin/delete?_method=DELETE'), '']));
+            // No override: the scope opens as usual (also for a PATCH itself).
+            foreach (['POST', 'PATCH'] as $method) {
+                [, $r, , , $event] = $this->scope([$meta($method, '/rust/admin/delete', 'application/x-www-form-urlencoded'), 'a=1']);
+                self::assertTrue($r->attributes->has('_controller'), $method);
+                self::assertFalse($event->hasResponse());
+                self::assertSame($method, $r->getMethod());
+            }
+        } finally {
+            (fn () => self::$httpMethodParameterOverride = false)->bindTo(null, Request::class)();
+            $_SERVER = $server;
+        }
+    }
+
+    /** @param array{0: FpmScopeListener, 1: Request, 2: \Closure(): string, 3: HttpKernelInterface, 4: RequestEvent} $scope */
+    private function assertRefused(array $scope): void
+    {
+        [$listener, $r, , $kernel, $event] = $scope;
+        self::assertFalse($r->attributes->has('_controller'), 'the scope controller never runs');
+        $response = $event->getResponse();
+        self::assertSame(400, $response?->getStatusCode());
+        // The refusal reaches Rust as Symfony's own answer.
+        $listener->onResponse(new ResponseEvent($kernel, $r, HttpKernelInterface::MAIN_REQUEST, $response));
+        self::assertSame('answer', $response->headers->get('x-oxidize-scope'));
     }
 
     public function testARefusalIsMarkedAsSymfonysAnswer(): void
@@ -237,12 +362,12 @@ final class FpmScopeTest extends TestCase
     {
         [$listener, $r, $out, $kernel] = $this->scope([
             self::meta(['ROLE_USER']), '',
-            '{"op":"call","id":"counter","method":"inc","args":[]}',
-            '{"op":"call","id":"counter","method":"inc","args":[]}',
-            '{"op":"has","id":"counter"}',
-            '{"op":"state","state":"is_granted","args":["ROLE_ADMIN"]}',
+            '{"op":"call","id":"counter","method":"inc","args":[],"seq":1}',
+            '{"op":"call","id":"counter","method":"inc","args":[],"seq":2}',
+            '{"op":"has","id":"counter","seq":3}',
+            '{"op":"state","state":"is_granted","args":["ROLE_ADMIN"],"seq":4}',
             'not json',
-            '{"op":"nope"}',
+            '{"op":"nope","seq":6}',
             '{"op":"end"}',
             '{"op":"call","id":"counter","method":"inc","args":[]}',
         ]);
@@ -255,14 +380,20 @@ final class FpmScopeTest extends TestCase
             self::assertFalse($session->isStarted(), 'saved before the headers went out; it restarts on demand');
             self::assertSame(['0', ''], [\ini_get('session.use_cookies'), \ini_get('session.cache_limiter')]);
             $response->headers->setCookie(Cookie::create('MOCKSESSID', 'abc'));
-            $listener->onResponse(new ResponseEvent($kernel, $r, HttpKernelInterface::MAIN_REQUEST, $response));
+            $listener->onResponse($finished = new ResponseEvent($kernel, $r, HttpKernelInterface::MAIN_REQUEST, $response));
+            // Symfony Demo case study: Response::send() re-sent the headers (deprecation on 7.4, warning on 8).
+            self::assertInstanceOf(\Oxidize\Bundle\Scope\ScopeStreamResponse::class, $finished->getResponse());
+            self::assertSame($finished->getResponse(), $finished->getResponse()->sendHeaders());
+            self::assertSame('', (string) $finished->getResponse()->getContent());
         } finally {
             while (ob_get_level() > $base) {
                 ob_end_clean();
             }
         }
         $frames = self::frames($out());
-        self::assertSame(['t' => 'opened', 'user' => null], $frames[0]);
+        self::assertSame(['n' => self::NONCE, 't' => 'opened', 'protocol' => \Oxidize\Bundle\Protocol::VERSION, 'user' => null], $frames[0]);
+        self::assertSame([1, 2, 3, 4, null, 6], array_map(static fn ($f) => $f['seq'], \array_slice($frames, 1, 6)), 'every reply names its operation');
+        self::assertSame([self::NONCE], array_values(array_unique(array_column($frames, 'n'))), 'every frame carries the nonce');
         self::assertSame([1, 2, true, false], array_map(static fn ($f) => $f['r']['value'] ?? null, \array_slice($frames, 1, 4)), 'one container: the counter keeps counting');
         self::assertStringContainsString('JsonException', $frames[5]['r']['error']);
         self::assertSame(['ok' => false, 'error' => 'unknown op'], $frames[6]['r']);
@@ -274,12 +405,82 @@ final class FpmScopeTest extends TestCase
         $listener->onTerminate(new TerminateEvent($kernel, $r, $response));
     }
 
+    // Security review 2 LOW 7: when Rust cut a scope (OXIDIZE_SCOPE_MAX_MS,
+    // the shutdown) PHP saw the end of its input, returned 204 and
+    // kernel.response saved the half-modified session, whose cookie never
+    // reached the client. Now a channel that ends without `end` saves nothing.
+    #[RunInSeparateProcess]
+    public function testACutScopeNeverSavesItsSession(): void
+    {
+        $dir = sys_get_temp_dir().'/oxidize-sess-'.bin2hex(random_bytes(4));
+        mkdir($dir);
+        ini_set('session.save_handler', 'files');
+        ini_set('session.save_path', $dir);
+        ini_set('session.use_cookies', '0');
+        $file = static fn (string $id): string => (string) @file_get_contents($dir.'/sess_'.$id);
+        try {
+            foreach (['cut' => [], 'ended' => ['{"op":"end"}']] as $case => $tail) {
+                $session = new Session(new NativeSessionStorage());
+                $session->start();
+                $session->set('k', 'before');
+                $id = $session->getId();
+                $session->save();
+                [$listener, $r, , $kernel] = $this->scope([self::meta(), '', '{"op":"state","state":"session.set","args":["k","half"],"seq":1}', ...$tail]);
+                $r->setSession($session);
+                $base = ob_get_level();
+                try {
+                    $response = $r->attributes->get('_controller')($r);
+                    // What Symfony's session listener does in kernel.response.
+                    if ($session->isStarted()) {
+                        $session->save();
+                    }
+                    $listener->onResponse(new ResponseEvent($kernel, $r, HttpKernelInterface::MAIN_REQUEST, $response));
+                } finally {
+                    while (ob_get_level() > $base) {
+                        ob_end_clean();
+                    }
+                }
+                if ('cut' === $case) {
+                    self::assertStringNotContainsString('half', $file($id), 'nothing of the cut scope saved');
+                    self::assertStringContainsString('before', $file($id), 'the session as it was');
+                    self::assertTrue($r->attributes->get('_oxidize_scope_aborted'));
+                } else {
+                    self::assertNull($r->attributes->get('_oxidize_scope_aborted'));
+                    self::assertStringContainsString('half', $file($id), 'a scope Rust ended saves as usual');
+                }
+                $listener->onTerminate(new TerminateEvent($kernel, $r, $response));
+                if (\PHP_SESSION_ACTIVE === session_status()) {
+                    session_write_close();
+                }
+            }
+        } finally {
+            array_map('unlink', glob($dir.'/*') ?: []);
+            rmdir($dir);
+        }
+    }
+
+    public function testPhpInputReadsTheOriginalBodyUntilTerminate(): void
+    {
+        $server = $_SERVER;
+        try {
+            $meta = json_encode(['method' => 'POST', 'uri' => '/rust/x', 'content_type' => 'application/json', 'route' => 'r', 'is_granted' => [], 'nonce' => self::NONCE, 'protocol' => \Oxidize\Bundle\Protocol::VERSION]);
+            [$listener, $r, , $kernel] = $this->scope([$meta, '{"a":[1,2]}', '{"op":"end"}']);
+            self::assertTrue($r->attributes->get('_oxidize_scope_fpm'), 'marks the request for ScopeSessionStorageFactory');
+            self::assertSame('{"a":[1,2]}', file_get_contents('php://input'), 'the body, not the channel (which would block)');
+            self::assertSame('{"a":[1,2]}', $r->getContent());
+            $listener->onTerminate(new TerminateEvent($kernel, $r, new Response()));
+            self::assertFalse(ScopeInputStream::installed(), 'PHP\'s own php:// again after the request');
+        } finally {
+            $_SERVER = $server;
+        }
+    }
+
     public function testTerminateRemovesUploadTempFiles(): void
     {
         $server = $_SERVER;
         try {
             $body = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\"\r\n\r\nx\r\n--B--\r\n";
-            $meta = json_encode(['method' => 'POST', 'uri' => '/up', 'content_type' => 'multipart/form-data; boundary=B', 'route' => 'r', 'is_granted' => []]);
+            $meta = json_encode(['method' => 'POST', 'uri' => '/up', 'content_type' => 'multipart/form-data; boundary=B', 'route' => 'r', 'is_granted' => [], 'nonce' => self::NONCE, 'protocol' => \Oxidize\Bundle\Protocol::VERSION]);
             [$listener, $r, , $kernel] = $this->scope([$meta, $body]);
             $path = $r->files->get('f')->getPathname();
             self::assertFileExists($path);

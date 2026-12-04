@@ -1,0 +1,6 @@
+# A PHP extension does not link against PHP: the Zend symbols are resolved when php loads
+# the library. GNU ld allows undefined symbols in a shared library by default; Apple's
+# linker needs to be told (as the ext-php-rs guide says). Applies to
+# every crate built from oxidize/, including examples/demo-app/rust.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]

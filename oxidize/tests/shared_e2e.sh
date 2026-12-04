@@ -20,7 +20,14 @@ start=$(curl -s "$B/php/shared" | grep -o '"visits":[0-9]*' | cut -d: -f2 || tru
 start=${start:-0}
 seq 400 | xargs -P 16 -I{} sh -c 'if [ $(({} % 2)) -eq 0 ]; then p=/rust/shared/incr; else p=/php/shared/incr; fi; curl -sf -X POST "'"$B"'$p" >/dev/null'
 # An unrelated process (a CLI "cron", not forked from php-fpm) uses the same store.
-docker exec "$NAME" php -r 'for ($i = 0; $i < 100; $i++) { \Oxidize\Shared::increment("demo:visits"); }'
+# Like a real cron it runs as the app's user (the workers' www-data: a segment
+# owned by another user is refused) in the project directory (without a kernel
+# boot the default segment name comes from the working directory).
+docker exec -u www-data -w /work/examples/demo-app "$NAME" php -r 'for ($i = 0; $i < 100; $i++) { \Oxidize\Shared::increment("demo:visits"); }'
+# A root process does not trust a segment another user created (squatting).
+if docker exec "$NAME" sh -c 'cd /work/examples/demo-app && php -r "\Oxidize\Shared::increment(\"demo:visits\");"' >/dev/null 2>&1; then
+  echo "FAIL a root CLI used a segment owned by www-data"; exit 1
+else echo "ok   a root CLI refuses the www-data segment"; fi
 end=$(curl -s "$B/php/shared" | grep -o '"visits":[0-9]*' | cut -d: -f2)
 workers=$(docker exec "$NAME" sh -c 'ls /proc | grep -c "^[0-9]*$"')
 echo "visits: start=$start end=$end (expected start+500), processes in container: $workers"

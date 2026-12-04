@@ -12,7 +12,10 @@ fn hello(name: String) -> Json<serde_json::Value> {
 #[route("/rust/admin", methods = ["GET"], name = "rust_admin")]
 #[is_granted("ROLE_ADMIN")]
 fn admin(req: Request) -> String {
-    format!("Welcome, {}", req.user.map(|u| u.identifier).unwrap_or_default())
+    format!(
+        "Welcome, {}",
+        req.user.map(|u| u.identifier).unwrap_or_default()
+    )
 }
 
 #[route("/rust/panic", name = "rust_panic")]
@@ -36,7 +39,9 @@ pub trait Greeter: Send + Sync {
 #[route("/rust/greet/{name}", methods = ["GET"], name = "rust_greet")]
 fn greet(name: String, #[inject] greeter: GreeterService) -> Result<Json<Greeting>, HttpError> {
     // Native implementation if one is provided (mode B with Weld), PHP otherwise.
-    Ok(Json(Greeting { text: greeter.greet(&name)? }))
+    Ok(Json(Greeting {
+        text: greeter.greet(&name)?,
+    }))
 }
 
 #[derive(serde::Deserialize)]
@@ -73,13 +78,17 @@ fn resize_image(msg: ResizeImage) -> Result<Resized, HandlerError> {
 /// Runs for every main request (PHP and Rust routes alike).
 #[listener(event = "kernel.request", priority = 64)]
 fn maintenance(req: &Request) -> Option<Response> {
-    req.header("x-demo-maintenance")
-        .map(|_| Response::new(503, "Down for maintenance (answered by Rust)").with_header("retry-after", "120"))
+    req.header("x-demo-maintenance").map(|_| {
+        Response::new(503, "Down for maintenance (answered by Rust)")
+            .with_header("retry-after", "120")
+    })
 }
 
 #[listener(event = "kernel.response", priority = -10)]
 fn powered_by(ev: &mut ResponseEvent) {
-    ev.response.headers.insert("x-powered-by".into(), "oxidize".into());
+    ev.response
+        .headers
+        .insert("x-powered-by".into(), "oxidize".into());
 }
 
 #[derive(serde::Deserialize, Serialize)]
@@ -111,7 +120,12 @@ impl PriceCalculator {
             "DE" => 0.19,
             _ => 0.0,
         };
-        Quote { net: round(net), vat: round(net * rate), gross: round(net * (1.0 + rate)), engine: "rust" }
+        Quote {
+            net: round(net),
+            vat: round(net * rate),
+            gross: round(net * (1.0 + rate)),
+            engine: "rust",
+        }
     }
 }
 
@@ -119,7 +133,12 @@ impl PriceCalculator {
 /// (`Kernel::callFunction('sample_lines', [n])`; also the result benchmark).
 #[rust_fn]
 fn sample_lines(n: u32) -> Vec<Line> {
-    (0..n).map(|i| Line { price: 1.5 + f64::from(i), qty: i % 7 + 1 }).collect()
+    (0..n)
+        .map(|i| Line {
+            price: 1.5 + f64::from(i),
+            qty: i % 7 + 1,
+        })
+        .collect()
 }
 
 /// Writes to the PHP session from Rust; PHP's `/php/cart` reads the same cart.
@@ -165,7 +184,9 @@ fn mod_pow(mut base: u64, mut exp: u64) -> u64 {
 }
 
 fn compute_stats_parallel(n: usize) -> serde_json::Value {
-    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(n.max(1));
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |t| t.get())
+        .min(n.max(1));
     let chunk = n.div_ceil(threads.max(1)).max(1);
     // Each thread jumps ahead in the minstd sequence to the start of its chunk.
     let parts: Vec<(Vec<u64>, [u64; 8])> = std::thread::scope(|scope| {
@@ -187,7 +208,10 @@ fn compute_stats_parallel(n: usize) -> serde_json::Value {
                 })
             })
             .collect();
-        handles.into_iter().map(|h| h.join().expect("stats thread panicked")).collect()
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("stats thread panicked"))
+            .collect()
     });
     let mut by_region = [0u64; 8];
     let mut all = Vec::with_capacity(n);
@@ -198,7 +222,11 @@ fn compute_stats_parallel(n: usize) -> serde_json::Value {
         all.extend(cents);
     }
     let total: u64 = all.iter().sum();
-    let median = if n == 0 { 0.0 } else { *all.select_nth_unstable(n / 2).1 as f64 / 100.0 };
+    let median = if n == 0 {
+        0.0
+    } else {
+        *all.select_nth_unstable(n / 2).1 as f64 / 100.0
+    };
     serde_json::json!({ "n": n, "total": total as f64 / 100.0, "median": median,
         "by_region": by_region.iter().map(|c| *c as f64 / 100.0).collect::<Vec<_>>() })
 }
@@ -216,14 +244,21 @@ fn slugify(text: String) -> String {
 /// A Twig function: `{{ money(1999, 'EUR') }}`.
 #[rust_fn(twig = "function")]
 fn money(cents: i64, currency: Option<String>) -> String {
-    format!("{}.{:02} {}", cents / 100, cents % 100, currency.unwrap_or_else(|| "PLN".into()))
+    format!(
+        "{}.{:02} {}",
+        cents / 100,
+        cents % 100,
+        currency.unwrap_or_else(|| "PLN".into())
+    )
 }
 
 /// Counts visits in the cross-process shared store (`oxidize::shared`): every
 /// php-fpm worker sees the same counter, and PHP reads it via Oxidize\\Shared.
 #[route("/rust/shared/incr", methods = ["POST"], name = "rust_shared_incr")]
 fn shared_incr() -> Result<Json<i64>, HttpError> {
-    oxidize::shared::increment("demo:visits", 1).map(Json).map_err(|e| HttpError::new(500, e.to_string()))
+    oxidize::shared::increment("demo:visits", 1)
+        .map(Json)
+        .map_err(|e| HttpError::new(500, e.to_string()))
 }
 
 /// Echoes the raw request body: binary payloads cross PHP <-> Rust unchanged.
@@ -245,21 +280,31 @@ fn fast_hello(name: String) -> Json<serde_json::Value> {
 
 /// Calls a PHP service: Symfony boots lazily, once, for this request.
 #[route("/fast/greet/{name}", methods = ["GET"], name = "fast_greet", fast)]
-fn fast_greet(name: String, #[inject] greeter: GreeterService) -> Result<Json<Greeting>, HttpError> {
-    Ok(Json(Greeting { text: greeter.greet(&name)? }))
+fn fast_greet(
+    name: String,
+    #[inject] greeter: GreeterService,
+) -> Result<Json<Greeting>, HttpError> {
+    Ok(Json(Greeting {
+        text: greeter.greet(&name)?,
+    }))
 }
 
 /// Guarded: Symfony's firewall decides (401/403 are Symfony's own responses).
 #[route("/fast/admin", methods = ["GET"], name = "fast_admin", fast)]
 #[is_granted("ROLE_ADMIN")]
 fn fast_admin(req: Request) -> String {
-    format!("Fast welcome, {}", req.user.map(|u| u.identifier).unwrap_or_default())
+    format!(
+        "Fast welcome, {}",
+        req.user.map(|u| u.identifier).unwrap_or_default()
+    )
 }
 
 /// Not guarded, but asks who the user is: the firewall runs on demand.
 #[route("/fast/whoami", methods = ["GET"], name = "fast_whoami", fast)]
 fn fast_whoami(ctx: &Ctx) -> Result<Json<serde_json::Value>, HttpError> {
-    Ok(Json(serde_json::json!({ "user": ctx.current_user()?.map(|u| u.identifier) })))
+    Ok(Json(
+        serde_json::json!({ "user": ctx.current_user()?.map(|u| u.identifier) }),
+    ))
 }
 
 /// Writes the PHP session from the fast path; /php/cart reads it.
@@ -294,4 +339,3 @@ fn compute_stats(n: usize) -> serde_json::Value {
     serde_json::json!({ "n": n, "total": (total * 100.0).round() / 100.0, "median": median,
         "by_region": by_region.iter().map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>() })
 }
-

@@ -6,14 +6,25 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-oxidize = { package = "oxidize-core", path = "../oxidize" }
+oxidize = { package = "oxidize-core", path = "../oxidize", version = "0.1.0" }
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+# Structured logs (OXIDIZE_LOG, OXIDIZE_LOG_FORMAT=text|json), see src/logging.rs.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "json"] }
 fastcgi-client = { version = "0.12", features = ["tokio", "http"] }
 serde_json.workspace = true
 # php-fpm graceful reload (USR2) for the reboot/restart control operations.
 libc = "0.2"
-oxidize-embed = { path = "../oxidize-embed", optional = true }
+# access_control path rules (PCRE subset), see src/access.rs.
+regex = "1"
+# The accept loop: hyper's header read timeout needs a timer (axum::serve sets none).
+# The authorization replay's grant marker (HMAC-SHA256).
+hmac = "0.13"
+sha2 = "0.11"
+# server-graceful: the graceful shutdown (SIGTERM/SIGINT) drains open connections.
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "server-graceful", "service", "http1", "http2"] }
+oxidize-embed = { path = "../oxidize-embed", version = "0.1.0", optional = true }
 
 [features]
 # In-process PHP (libphp8.4-embed) instead of php-fpm.
@@ -22,3 +33,4 @@ embed = ["dep:oxidize-embed"]
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+futures-util = "0.3"

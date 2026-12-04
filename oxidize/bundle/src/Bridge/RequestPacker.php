@@ -24,9 +24,16 @@ final class RequestPacker
     public function request(Request $request): array
     {
         $params = [];
+        // `_`-prefixed route params are Symfony's and Oxidize's defaults, except
+        // the Rust route's own placeholders ({_locale}): those reach the handler,
+        // as in mode B, where the server passes every path placeholder.
+        $path = (string) $request->attributes->get('_oxidize_path', '');
         foreach ($request->attributes->get('_route_params', []) as $k => $v) {
-            if (!str_starts_with((string) $k, '_') && \is_scalar($v)) {
-                $params[(string) $k] = (string) $v;
+            $k = (string) $k;
+            $placeholder = str_starts_with($k, '_') && '' !== $path
+                && 1 === preg_match('/\{!?'.preg_quote($k, '/').'[<?}]/', $path);
+            if ((!str_starts_with($k, '_') || $placeholder) && \is_scalar($v)) {
+                $params[$k] = (string) $v;
             }
         }
         $headers = [];

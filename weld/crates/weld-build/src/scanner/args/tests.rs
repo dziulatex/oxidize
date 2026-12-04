@@ -39,7 +39,14 @@ fn generic_arguments_of_element_types_are_resolved() {
         e.text,
         "dyn crate::bus::Handler<crate::shop::Order> + Send + Sync"
     );
-    assert_eq!(e.ty, TypeRef::Dyn("crate::bus::Handler".into()));
+    assert_eq!(
+        e.ty,
+        TypeRef::Dyn("crate::bus::Handler<crate::shop::Order>".into())
+    );
+    assert_eq!(
+        elem(&s, "dyn Send + Handler<Order>").ty,
+        TypeRef::Dyn("crate::bus::Handler<crate::shop::Order>".into())
+    );
     assert_eq!(
         elem(&s, "Item<Vec<Order>, u8>").text,
         "crate::app::Item<Vec<crate::shop::Order>, u8>"
@@ -95,7 +102,7 @@ fn injection_points_resolve_generic_element_types() {
     assert_eq!(
         kind("o: Option<Arc<dyn Handler<Order>>>"),
         ArgKind::OptionalAutowire {
-            ty: TypeRef::Dyn("crate::bus::Handler".into()),
+            ty: TypeRef::Dyn("crate::bus::Handler<crate::shop::Order>".into()),
             target: None
         }
     );
@@ -174,12 +181,13 @@ proptest! {
         prop_assert_eq!(text(&app_scope(), &once), once);
     }
 
-    /// The element type of `dyn Handler<T>` keeps the trait path as its principal and
-    /// the resolved generic argument in its text.
+    /// The element type of `dyn Handler<T>` carries the trait id with the resolved
+    /// generic argument as its principal (trait identity includes the arguments), and
+    /// the same argument in its text.
     #[test]
     fn element_types_carry_resolved_generics((written, canonical) in written_and_canonical()) {
         let e = elem(&app_scope(), &format!("dyn Handler<{written}> + Send + Sync"));
-        prop_assert_eq!(e.ty, TypeRef::Dyn("crate::bus::Handler".into()));
+        prop_assert_eq!(e.ty, TypeRef::Dyn(format!("crate::bus::Handler<{canonical}>")));
         prop_assert_eq!(
             e.text,
             format!("dyn crate::bus::Handler<{canonical}> + Send + Sync")

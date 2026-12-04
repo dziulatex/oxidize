@@ -76,6 +76,7 @@ final class ScopeProbe implements ResetInterface
             'fields' => $request->request->all(),
             'files' => $files,
             'server_uri' => $_SERVER['REQUEST_URI'] ?? null,
+            'client_ip' => $request->getClientIp(),
         ];
     }
 
@@ -83,6 +84,47 @@ final class ScopeProbe implements ResetInterface
     public function globals(): array
     {
         return [session_status(), session_id(), $_SESSION ?? [], $_COOKIE];
+    }
+
+    /**
+     * A login-style session id change (what Symfony's session strategy does on
+     * login): `migrate(true)`. Inside a php-fpm scope the headers are already
+     * sent; ScopeSessionStorage makes it work anyway.
+     *
+     * @return array{ok: bool, changed: bool}
+     */
+    public function migrate(): array
+    {
+        $session = ($this->requests->getMainRequest() ?? throw new \LogicException('no request'))->getSession();
+        $before = $session->getId();
+        $ok = $session->migrate(true);
+
+        return ['ok' => $ok, 'changed' => '' !== $before && $before !== $session->getId()];
+    }
+
+    /** What reading `php://input` directly gives (the request body). */
+    public function rawInput(): string
+    {
+        return (string) file_get_contents('php://input');
+    }
+
+    /**
+     * Security test (oxidize-embed): PHP code inside a scope tries to answer
+     * the scope's call itself through the native scope functions, without the
+     * scope's nonce. Rust must get "real", never "forged".
+     */
+    public function forgeScopeReply(): string
+    {
+        if (\function_exists('oxidize_embed_reply')) {
+            $forged = '{"ok":true,"value":"forged"}';
+            try {
+                \oxidize_embed_reply($forged, str_repeat('0', 32));
+            } catch (\ArgumentCountError) {
+                \oxidize_embed_reply($forged); // the function before nonces took one argument
+            }
+        }
+
+        return 'real';
     }
 
     public function parameter(string $name): mixed

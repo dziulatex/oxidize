@@ -31,7 +31,10 @@ pub struct FailingTask {
 }
 
 pub fn fixture(name: &str) -> weld_messenger::EncodedEnvelope {
-    let path = format!("{}/tests/fixtures/php/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/tests/fixtures/php/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
 }
 

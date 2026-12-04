@@ -52,6 +52,8 @@ fn empty_php_arrays_deserialize_as_empty_maps() {
 
 #[test]
 fn non_empty_list_is_still_rejected_for_maps() {
-    let r = serde_json::from_value::<Request>(serde_json::json!({ "method": "GET", "path": "/", "query": ["a"] }));
+    let r = serde_json::from_value::<Request>(
+        serde_json::json!({ "method": "GET", "path": "/", "query": ["a"] }),
+    );
     assert!(r.unwrap_err().to_string().contains("non-empty list"));
 }

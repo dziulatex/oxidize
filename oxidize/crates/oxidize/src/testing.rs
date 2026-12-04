@@ -22,8 +22,13 @@ pub struct FakeState {
 }
 
 impl FakeState {
-    pub fn new(reply: impl Fn(&str, &[Value]) -> Result<Value, ServiceError> + Send + Sync + 'static) -> Self {
-        FakeState { reply: Box::new(reply), calls: Mutex::new(Vec::new()) }
+    pub fn new(
+        reply: impl Fn(&str, &[Value]) -> Result<Value, ServiceError> + Send + Sync + 'static,
+    ) -> Self {
+        FakeState {
+            reply: Box::new(reply),
+            calls: Mutex::new(Vec::new()),
+        }
     }
 
     /// Every `(op, args)` received, in order.
@@ -45,7 +50,10 @@ impl ServiceBackend for FakeState {
         Err(ServiceError::NotFound(id.to_string()))
     }
     fn state(&self, op: &str, args: Vec<Value>) -> Result<Option<Value>, ServiceError> {
-        self.calls.lock().unwrap_or_else(|p| p.into_inner()).push((op.to_string(), args.clone()));
+        self.calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((op.to_string(), args.clone()));
         (self.reply)(op, &args).map(Some)
     }
 }

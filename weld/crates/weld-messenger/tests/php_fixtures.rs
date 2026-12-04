@@ -34,11 +34,16 @@ fn decodes_php_message_and_stamps() {
         "App\\MessageHandler\\Audit::__invoke"
     );
     assert_eq!(
-        env.last::<SentToFailureTransportStamp>().unwrap().original_receiver_name,
+        env.last::<SentToFailureTransportStamp>()
+            .unwrap()
+            .original_receiver_name,
         "interop_rust"
     );
     assert_eq!(env.last::<TransportMessageIdStamp>().unwrap().id, "17");
-    assert_eq!(env.last::<BusNameStamp>().unwrap().bus_name, "messenger.bus.default");
+    assert_eq!(
+        env.last::<BusNameStamp>().unwrap().bus_name,
+        "messenger.bus.default"
+    );
     // non-sendable stamps never reach the wire
     assert!(env.last::<SentStamp>().is_none());
     assert!(env.last::<ReceivedStamp>().is_none());
@@ -73,7 +78,10 @@ fn a_fresh_rust_message_encodes_like_php() {
         items: vec![],
         note: None,
     });
-    assert_eq!(serializer().encode(&env).unwrap(), fixture("order_null_note"));
+    assert_eq!(
+        serializer().encode(&env).unwrap(),
+        fixture("order_null_note")
+    );
 }
 
 #[test]
@@ -83,11 +91,18 @@ fn error_details_keep_php_flatten_exception() {
     assert_eq!(e.exception_class, "RuntimeException");
     assert_eq!(e.exception_code, 42);
     assert_eq!(e.exception_message, "handler exploded");
-    let flat: serde_json::Value = serde_json::from_str(e.flatten_exception.as_ref().unwrap().get()).unwrap();
+    let flat: serde_json::Value =
+        serde_json::from_str(e.flatten_exception.as_ref().unwrap().get()).unwrap();
     assert_eq!(flat["previous"]["message"], "root cause");
 
-    let env = serializer().decode(&fixture("error_details_recoverable")).unwrap();
-    assert!(env.last::<ErrorDetailsStamp>().unwrap().flatten_exception.is_none());
+    let env = serializer()
+        .decode(&fixture("error_details_recoverable"))
+        .unwrap();
+    assert!(env
+        .last::<ErrorDetailsStamp>()
+        .unwrap()
+        .flatten_exception
+        .is_none());
 }
 
 #[test]
@@ -97,7 +112,9 @@ fn unknown_stamps_and_extra_properties_survive_a_roundtrip() {
         "X-Message-Stamp-App\\Stamp\\TenantStamp".into(),
         r#"[{"tenant":"acme","since":"2026-01-01T00:00:00+01:00"}]"#.into(),
     );
-    php.body = php.body.replace("\"note\"", "\"addedInPhpOnly\":[1,2],\"note\"");
+    php.body = php
+        .body
+        .replace("\"note\"", "\"addedInPhpOnly\":[1,2],\"note\"");
     let env = serializer().decode(&php).unwrap();
     let raw = env.stamps().group("App\\Stamp\\TenantStamp").unwrap();
     assert_eq!(raw.len(), 1);
@@ -114,10 +131,14 @@ fn decoding_errors_match_symfony() {
     let s = serializer();
     let mut no_type = fixture("order_plain");
     no_type.headers.shift_remove("type");
-    assert!(matches!(s.decode(&no_type), Err(MessengerError::Decoding(m)) if m.contains("\"type\"")));
+    assert!(
+        matches!(s.decode(&no_type), Err(MessengerError::Decoding(m)) if m.contains("\"type\""))
+    );
 
     let mut unknown = fixture("order_plain");
-    unknown.headers.insert("type".into(), "App\\Message\\Nope".into());
+    unknown
+        .headers
+        .insert("type".into(), "App\\Message\\Nope".into());
     let err = s.decode(&unknown).unwrap_err().to_string();
     assert!(err.contains("App\\Message\\Nope"), "{err}");
 
@@ -147,8 +168,18 @@ fn handled_stamp_results_do_not_travel() {
 }
 
 fn arb_order() -> impl Strategy<Value = OrderPlaced> {
-    (any::<String>(), any::<i64>(), proptest::collection::vec(any::<String>(), 0..4), proptest::option::of(any::<String>()))
-        .prop_map(|(order_id, amount_cents, items, note)| OrderPlaced { order_id, amount_cents, items, note })
+    (
+        any::<String>(),
+        any::<i64>(),
+        proptest::collection::vec(any::<String>(), 0..4),
+        proptest::option::of(any::<String>()),
+    )
+        .prop_map(|(order_id, amount_cents, items, note)| OrderPlaced {
+            order_id,
+            amount_cents,
+            items,
+            note,
+        })
 }
 
 proptest! {

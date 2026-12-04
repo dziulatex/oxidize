@@ -34,8 +34,9 @@ macro_rules! int_impl {
             }
             fn from_value(value: Value) -> Result<Self> {
                 match value {
-                    Value::Int(i) => <$t>::try_from(i)
-                        .map_err(|_| conversion(format!("{i} is out of range for {}", stringify!($t)))),
+                    Value::Int(i) => <$t>::try_from(i).map_err(|_| {
+                        conversion(format!("{i} is out of range for {}", stringify!($t)))
+                    }),
                     Value::String(ref s) => s
                         .parse()
                         .map_err(|_| conversion(format!("'{s}' is not an integer"))),
@@ -334,14 +335,20 @@ mod tests {
     #[test]
     fn simple_array_empty_is_null() {
         assert_eq!(Vec::<String>::new().to_value(), Value::Null);
-        assert_eq!(Vec::<String>::from_value(Value::Null).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            Vec::<String>::from_value(Value::Null).unwrap(),
+            Vec::<String>::new()
+        );
         assert_eq!(split_simple_array("a,b"), vec!["a", "b"]);
     }
 
     #[test]
     fn decimals_read_from_sqlite_reals() {
         assert_eq!(decimal_from_f64(12.5).unwrap().to_string(), "12.5");
-        assert_eq!(Decimal::from_value(Value::Float(0.1)).unwrap().to_string(), "0.1");
+        assert_eq!(
+            Decimal::from_value(Value::Float(0.1)).unwrap().to_string(),
+            "0.1"
+        );
     }
 
     #[test]

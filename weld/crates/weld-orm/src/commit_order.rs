@@ -68,7 +68,11 @@ mod tests {
     use proptest::prelude::*;
 
     fn e(before: usize, after: usize, nullable: bool) -> Edge {
-        Edge { before, after, nullable }
+        Edge {
+            before,
+            after,
+            nullable,
+        }
     }
 
     #[test]
@@ -81,7 +85,13 @@ mod tests {
     #[test]
     fn self_references_are_deferred() {
         let r = sort(1, &[e(0, 0, true)]).unwrap();
-        assert_eq!(r, CommitOrder { order: vec![0], deferred: vec![0] });
+        assert_eq!(
+            r,
+            CommitOrder {
+                order: vec![0],
+                deferred: vec![0]
+            }
+        );
     }
 
     #[test]

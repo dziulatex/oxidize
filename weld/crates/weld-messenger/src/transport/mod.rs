@@ -14,9 +14,9 @@ mod in_memory;
 #[cfg(feature = "doctrine")]
 pub mod doctrine;
 #[cfg(feature = "redis")]
-pub mod redis;
-#[cfg(feature = "redis")]
 pub mod php_serialize;
+#[cfg(feature = "redis")]
+pub mod redis;
 
 use std::sync::Arc;
 
@@ -76,13 +76,19 @@ impl Sender for SyncTransport {
 #[async_trait]
 impl Receiver for SyncTransport {
     async fn get(&self) -> Result<Vec<Envelope>> {
-        Err(crate::MessengerError::config("You cannot receive messages from the Messenger SyncTransport."))
+        Err(crate::MessengerError::config(
+            "You cannot receive messages from the Messenger SyncTransport.",
+        ))
     }
     async fn ack(&self, _: &Envelope) -> Result<()> {
-        Err(crate::MessengerError::config("You cannot call ack() on the Messenger SyncTransport."))
+        Err(crate::MessengerError::config(
+            "You cannot call ack() on the Messenger SyncTransport.",
+        ))
     }
     async fn reject(&self, _: &Envelope) -> Result<()> {
-        Err(crate::MessengerError::config("You cannot call reject() on the Messenger SyncTransport."))
+        Err(crate::MessengerError::config(
+            "You cannot call reject() on the Messenger SyncTransport.",
+        ))
     }
 }
 

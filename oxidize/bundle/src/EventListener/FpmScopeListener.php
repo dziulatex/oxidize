@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Oxidize\Bundle\EventListener;
 
 use Oxidize\Bundle\Bridge\ServiceBridge;
+use Oxidize\Bundle\Protocol;
 use Oxidize\Bundle\Scope\ScopeChannel;
+use Oxidize\Bundle\Scope\ScopeInputStream;
 use Oxidize\Bundle\Scope\ScopeRequest;
+use Oxidize\Bundle\Scope\ScopeSessionStorage;
+use Oxidize\Bundle\Scope\ScopeStreamResponse;
+use Oxidize\Bundle\Security\InternalSecrets;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
@@ -37,7 +42,10 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
  * requests. Inside the scope the response headers are already sent, so the
  * native session runs with `session.use_cookies=0` (Symfony's session
  * listener puts the cookie on the Response, which reaches Rust in the final
- * frame); a session id cannot be regenerated mid-scope.
+ * frame); `migrate()` / `regenerate()` go through ScopeSessionStorage (the
+ * request carries `_oxidize_scope_fpm`, see ScopeSessionStorageFactory).
+ * The FastCGI input is the channel, so `php://input` is replaced for the
+ * request (ScopeInputStream): it reads the original body.
  */
 final class FpmScopeListener
 {
@@ -77,12 +85,39 @@ final class FpmScopeListener
         if (!\is_array($meta)) {
             throw new \InvalidArgumentException('invalid request scope meta frame');
         }
+        // A scope from a server of another protocol version is never opened:
+        // 409 naming this bundle's version (the server answers 502).
+        if (null !== ($error = Protocol::mismatch($meta['protocol'] ?? null))) {
+            error_log($error);
+            InternalSecrets::capture($request, $this->secret); // the secret leaves the request
+            $event->setResponse(Protocol::stamp(new Response($error, 409, ['Content-Type' => 'text/plain; charset=utf-8'])));
+
+            return;
+        }
+        // Every frame back to Rust carries the scope's nonce (see ScopeChannel).
+        $channel->bind($meta['nonce'] ?? null);
         $this->uploads = ScopeRequest::rebuild($request, $meta, $body);
         $this->channel = $channel;
+        if (ScopeRequest::methodOverridden($request)) {
+            // The firewall would judge another method than the one Rust
+            // routed: refused (the channel is not started, so onResponse
+            // marks this as Symfony's answer and Rust relays it).
+            $event->setResponse(ScopeRequest::methodOverrideRefusal());
+
+            return;
+        }
+        // php://input would read the channel (and block): serve the real body.
+        ScopeInputStream::install($request->getContent());
+        // What the router would set: the native route's path parameters as
+        // attributes and `_route_params` (`_locale` reaches the LocaleListener).
+        $params = array_filter((array) ($meta['params'] ?? []), static fn ($v, $k) => \is_string($k) && \is_string($v), \ARRAY_FILTER_USE_BOTH);
+        $request->attributes->add($params);
         $request->attributes->add([
+            '_route_params' => $params,
             '_controller' => $this->controller(...),
             '_route' => \is_string($meta['route'] ?? null) ? $meta['route'] : 'oxidize_scope',
             '_oxidize_scope' => true,
+            '_oxidize_scope_fpm' => true,
             '_oxidize_scope_is_granted' => array_values(array_filter((array) ($meta['is_granted'] ?? []), 'is_string')),
         ]);
     }
@@ -109,21 +144,29 @@ final class FpmScopeListener
         }
         $this->prepareSession($request);
         $channel->start();
-        $channel->write(['t' => 'opened', 'user' => $this->bridge->user()]);
+        $channel->write(['t' => 'opened', 'protocol' => Protocol::VERSION, 'user' => $this->bridge->user()]);
+        $ended = false;
         while (null !== ($frame = $channel->read())) {
+            $seq = null;
             try {
                 $op = json_decode($frame, true, 512, \JSON_THROW_ON_ERROR);
                 if (!\is_array($op)) {
                     throw new \InvalidArgumentException('an operation must be a JSON object');
                 }
+                // The reply names the operation it answers: Rust ends the scope on a mismatch.
+                $seq = \is_int($op['seq'] ?? null) ? $op['seq'] : null;
                 if ('end' === ($op['op'] ?? null)) {
+                    $ended = true;
                     break;
                 }
                 $out = $this->operation($op);
             } catch (\Throwable $e) {
                 $out = ['ok' => false, 'error' => get_debug_type($e).': '.$e->getMessage()];
             }
-            $channel->write(['t' => 'reply', 'r' => $out]);
+            $channel->write(['t' => 'reply', 'seq' => $seq, 'r' => $out]);
+        }
+        if (!$ended) {
+            ScopeSessionStorage::discard($request);
         }
 
         return new Response('', 204);
@@ -174,12 +217,15 @@ final class FpmScopeListener
             return;
         }
         $this->channel->write(['t' => 'finished', 'status' => $response->getStatusCode(), 'headers' => self::headersOf($response)]);
-        $response->setContent('');
+        // The headers went out with the first frame: Response::send() must not
+        // send them again (a deprecation on Symfony 7.4, a warning on 8).
+        $event->setResponse(new ScopeStreamResponse('', $response->getStatusCode()));
     }
 
     public function onTerminate(TerminateEvent $event): void
     {
         $this->channel = null;
+        ScopeInputStream::uninstall();
         foreach ($this->uploads as $path) {
             if (is_file($path)) {
                 @unlink($path);

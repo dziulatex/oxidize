@@ -8,10 +8,12 @@ mod bridges;
 mod files;
 #[path = "../handlers.rs"]
 mod handlers;
-#[path = "../scope_demo.rs"]
-mod scope_demo;
 #[path = "../native.rs"]
 mod native;
+#[path = "../scope_demo.rs"]
+mod scope_demo;
+#[path = "../security_demo.rs"]
+mod security_demo;
 
 weld::include_container!();
 
@@ -23,8 +25,13 @@ async fn main() {
     });
     // Services moved to Rust come from Weld; everything else still from PHP.
     let container = Container::new();
-    let natives = oxidize::Natives::new().provide::<dyn handlers::Greeter>(move || container.get::<dyn handlers::Greeter>());
-    let config = if std::env::var("OXIDIZE_NATIVE_SERVICES").as_deref() == Ok("0") { config } else { config.with_natives(natives) };
+    let natives = oxidize::Natives::new()
+        .provide::<dyn handlers::Greeter>(move || container.get::<dyn handlers::Greeter>());
+    let config = if std::env::var("OXIDIZE_NATIVE_SERVICES").as_deref() == Ok("0") {
+        config
+    } else {
+        config.with_natives(natives)
+    };
     if let Err(e) = oxidize_server::serve(config).await {
         eprintln!("oxidize-demo-server: {e}");
         std::process::exit(1);

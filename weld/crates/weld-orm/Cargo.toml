@@ -10,8 +10,8 @@ name = "weld-orm"
 path = "src/bin/weld-orm.rs"
 
 [dependencies]
-weld-orm-macros = { path = "../weld-orm-macros" }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "sqlite", "rust_decimal", "chrono", "uuid", "json", "macros"] }
+weld-orm-macros = { path = "../weld-orm-macros", version = "0.1.0" }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "sqlite", "rust_decimal", "chrono", "uuid", "json", "macros"] }
 sea-query = { version = "0.32", default-features = false, features = ["backend-postgres", "backend-sqlite", "with-chrono", "with-rust_decimal", "with-json", "with-uuid", "derive", "thread-safe"] }
 rust_decimal = { version = "1", features = ["serde-str"] }
 chrono = { version = "0.4", features = ["serde"] }

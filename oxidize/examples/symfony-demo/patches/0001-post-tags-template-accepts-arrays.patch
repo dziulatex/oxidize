@@ -1,0 +1,9 @@
+diff -ru a/templates/blog/_post_tags.html.twig b/templates/blog/_post_tags.html.twig
+--- a/templates/blog/_post_tags.html.twig
++++ b/templates/blog/_post_tags.html.twig
+@@ -1,4 +1,4 @@
+-{% if not post.tags.empty %}
++{% if post.tags is not empty %}
+     <p class="post-tags">
+         {% for tag in post.tags %}
+             <a href="{{ path('blog_index', {tag: tag.name == app.request.query.get('tag') ? null : tag.name}) }}"

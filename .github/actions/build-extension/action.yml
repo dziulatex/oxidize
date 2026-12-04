@@ -1,0 +1,69 @@
+name: Build an Oxidize PHP extension
+description: >
+  Builds an app's Oxidize extension crate for a list of PHP targets with the builder
+  image (docker/builder.Dockerfile) and uploads the .so files with SHA256SUMS as an
+  artifact. Linux runners with Docker; the architecture is the runner's (x86_64 or arm64).
+inputs:
+  crate:
+    description: Directory of the extension crate (Cargo.toml with crate-type = ["cdylib"]).
+    default: rust
+  targets:
+    description: >
+      PHP targets, space- or comma-separated: <X.Y>[-zts][-alpine|-bookworm|-trixie],
+      e.g. "8.3 8.4 8.4-zts 8.4-alpine". NTS fits php-fpm/CLI/Apache, ZTS FrankenPHP.
+    default: "8.4"
+  image:
+    description: >
+      Builder image repository to pull, e.g. ghcr.io/dziulatex/oxidize-builder. Empty (default):
+      build docker/builder.Dockerfile from this action's own checkout.
+    default: ""
+  tag-prefix:
+    description: Tag prefix of the pulled images to pin a release, e.g. "0.1.0-".
+    default: ""
+  cargo-args:
+    description: Extra cargo build arguments, e.g. --locked.
+    default: ""
+  out:
+    description: Directory for the .so files and SHA256SUMS.
+    default: dist/php-extension
+  artifact-name:
+    description: Name of the uploaded artifact; empty skips the upload.
+    default: php-extension
+  cache:
+    description: Cache crates and compiled code between runs (actions/cache).
+    default: "true"
+outputs:
+  dir:
+    description: Absolute path of the directory with the .so files.
+    value: ${{ steps.build.outputs.dir }}
+runs:
+  using: composite
+  steps:
+    - name: Restore the cargo cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/oxidize-cache
+        key: oxidize-ext-${{ runner.os }}-${{ runner.arch }}-${{ inputs.targets }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.crate), format('{0}/Cargo.toml', inputs.crate)) }}
+        restore-keys: |
+          oxidize-ext-${{ runner.os }}-${{ runner.arch }}-${{ inputs.targets }}-
+          oxidize-ext-${{ runner.os }}-${{ runner.arch }}-
+    - name: Build the extension
+      id: build
+      shell: bash
+      env:
+        CRATE: ${{ inputs.crate }}
+        TARGETS: ${{ inputs.targets }}
+        IMAGE: ${{ inputs.image }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        CARGO_ARGS: ${{ inputs.cargo-args }}
+        OUT: ${{ inputs.out }}
+        CACHE: ${{ runner.temp }}/oxidize-cache
+      run: '"$GITHUB_ACTION_PATH/build.sh"'
+    - name: Upload the .so files
+      if: inputs.artifact-name != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.build.outputs.dir }}
+        if-no-files-found: error

@@ -39,12 +39,20 @@ pub fn functions() -> Vec<&'static RustFn> {
 
 pub fn duplicate_functions() -> Vec<&'static str> {
     let all = functions();
-    let mut d: Vec<_> = all.windows(2).filter(|w| w[0].name == w[1].name).map(|w| w[0].name).collect();
+    let mut d: Vec<_> = all
+        .windows(2)
+        .filter(|w| w[0].name == w[1].name)
+        .map(|w| w[0].name)
+        .collect();
     d.dedup();
     d
 }
 
-pub fn call_function(name: &str, args: Vec<Value>, backend: &dyn ServiceBackend) -> Result<Value, String> {
+pub fn call_function(
+    name: &str,
+    args: Vec<Value>,
+    backend: &dyn ServiceBackend,
+) -> Result<Value, String> {
     call_function_with(name, &mut crate::services::JsonArgs(args), backend)
 }
 
@@ -71,6 +79,10 @@ pub fn call_function_into(
         .find(|f| f.name == name)
         .ok_or_else(|| format!("No Rust function named \"{name}\""))?;
     let ctx = Ctx::new(backend);
-    catch_unwind(AssertUnwindSafe(|| (f.func)(args, &ctx, out)))
-        .unwrap_or_else(|p| Err(format!("Rust function {name}() panicked: {}", crate::registry::panic_message(p.as_ref()))))
+    catch_unwind(AssertUnwindSafe(|| (f.func)(args, &ctx, out))).unwrap_or_else(|p| {
+        Err(format!(
+            "Rust function {name}() panicked: {}",
+            crate::registry::panic_message(p.as_ref())
+        ))
+    })
 }

@@ -54,16 +54,33 @@ impl ServiceBackend for FakeCatalog {
     fn call(&self, id: &str, method: &str, args: Vec<Value>) -> Result<Value, ServiceError> {
         match (method, args.as_slice()) {
             ("price", [Value::String(s)]) if s == "A1" => Ok(json!(9.5)),
-            _ => Err(ServiceError::Call { id: id.into(), method: method.into(), message: "unknown sku".into() }),
+            _ => Err(ServiceError::Call {
+                id: id.into(),
+                method: method.into(),
+                message: "unknown sku".into(),
+            }),
         }
     }
+}
+
+#[route("/needs-scope", scope = "required")]
+fn needs_scope() -> &'static str {
+    "scoped"
+}
+
+#[route("/may-fall-back", methods = ["POST"], scope = "fallback")]
+fn may_fall_back() -> &'static str {
+    "either"
 }
 
 fn req(path: &str, params: &[(&str, &str)]) -> Request {
     Request {
         method: "GET".into(),
         path: path.into(),
-        params: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>(),
+        params: params
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<BTreeMap<_, _>>(),
         ..Default::default()
     }
 }
@@ -80,6 +97,72 @@ fn route_metadata_is_registered() {
 }
 
 #[test]
+fn scope_policy_is_registered_and_resolved() {
+    use oxidize::registry::ScopePolicy::{self, Fallback, Inherit, Required};
+    assert_eq!(find_route("needs_scope").unwrap().scope, Required);
+    assert_eq!(find_route("may_fall_back").unwrap().scope, Fallback);
+    assert_eq!(
+        find_route("hello").unwrap().scope,
+        Inherit,
+        "no option = the server's policy"
+    );
+    // A route's own policy wins; `Inherit` takes the server's; the default is fallback.
+    assert_eq!(Inherit.resolve(Required), Required);
+    assert_eq!(Inherit.resolve(Fallback), Fallback);
+    assert_eq!(Inherit.resolve(Inherit), Fallback);
+    assert_eq!(Fallback.resolve(Required), Fallback);
+    assert_eq!(Required.resolve(Fallback), Required);
+    assert_eq!(ScopePolicy::parse(" Required "), Some(Required));
+    assert_eq!(ScopePolicy::parse("fallback"), Some(Fallback));
+    assert_eq!(ScopePolicy::parse("inherit"), None);
+    assert_eq!(ScopePolicy::parse(""), None);
+}
+
+/// Records `end_scope` calls; `has`/`call` refuse after it, like a scope.
+struct Ending(std::sync::atomic::AtomicUsize, bool);
+
+impl ServiceBackend for Ending {
+    fn has(&self, _id: &str) -> bool {
+        false
+    }
+    fn call(&self, id: &str, _m: &str, _a: Vec<Value>) -> Result<Value, ServiceError> {
+        Err(ServiceError::NotFound(id.into()))
+    }
+    fn end_scope(&self) -> Result<bool, ServiceError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.1)
+    }
+}
+
+#[test]
+fn end_php_scope_reaches_every_backend_and_is_a_no_op_without_one() {
+    let ctx_no_php = Ctx::new(&oxidize::NoServices);
+    assert_eq!(
+        ctx_no_php.end_php_scope(),
+        Ok(()),
+        "mode A / no PHP backend: nothing to end"
+    );
+    let (a, b) = (
+        Ending(Default::default(), false),
+        Ending(Default::default(), true),
+    );
+    let chain = oxidize::ChainBackend::new(vec![&a, &b]);
+    assert_eq!(
+        chain.end_scope(),
+        Ok(true),
+        "the chain reports whether any backend ended a scope"
+    );
+    Ctx::new(&chain).end_php_scope().unwrap();
+    assert_eq!(
+        (
+            a.0.load(std::sync::atomic::Ordering::SeqCst),
+            b.0.load(std::sync::atomic::Ordering::SeqCst)
+        ),
+        (2, 2)
+    );
+}
+
+#[test]
 fn routes_are_sorted_and_unique() {
     let names: Vec<_> = routes().iter().map(|r| r.name).collect();
     let mut sorted = names.clone();
@@ -90,7 +173,12 @@ fn routes_are_sorted_and_unique() {
 
 #[test]
 fn string_param_and_text_response() {
-    let res = dispatch("hello", req("/hello/Ann", &[("name", "Ann")]), &oxidize::NoServices).unwrap();
+    let res = dispatch(
+        "hello",
+        req("/hello/Ann", &[("name", "Ann")]),
+        &oxidize::NoServices,
+    )
+    .unwrap();
     assert_eq!(res.status, 200);
     assert_eq!(res.body, "Hello, Ann!");
     assert_eq!(res.headers["content-type"], "text/plain; charset=utf-8");
@@ -98,13 +186,23 @@ fn string_param_and_text_response() {
 
 #[test]
 fn typed_param_parse_failure_is_404() {
-    let res = dispatch("item_show", req("/items/x", &[("id", "x")]), &oxidize::NoServices).unwrap();
+    let res = dispatch(
+        "item_show",
+        req("/items/x", &[("id", "x")]),
+        &oxidize::NoServices,
+    )
+    .unwrap();
     assert_eq!(res.status, 404);
 }
 
 #[test]
 fn handler_error_maps_to_status_and_json() {
-    let res = dispatch("item_show", req("/items/0", &[("id", "0")]), &oxidize::NoServices).unwrap();
+    let res = dispatch(
+        "item_show",
+        req("/items/0", &[("id", "0")]),
+        &oxidize::NoServices,
+    )
+    .unwrap();
     assert_eq!(res.status, 404);
     assert_eq!(res.body, r#"{"error":"no item 0"}"#);
 }
@@ -122,15 +220,29 @@ fn request_argument_sees_headers_case_insensitively() {
 fn json_body_argument() {
     let mut r = req("/sum", &[]);
     r.body = r#"{"a":2,"b":40}"#.into();
-    assert_eq!(dispatch("sum", r.clone(), &oxidize::NoServices).unwrap().body, "42");
+    assert_eq!(
+        dispatch("sum", r.clone(), &oxidize::NoServices)
+            .unwrap()
+            .body,
+        "42"
+    );
     r.body = "not json".into();
-    assert_eq!(dispatch("sum", r, &oxidize::NoServices).unwrap().status, 400);
+    assert_eq!(
+        dispatch("sum", r, &oxidize::NoServices).unwrap().status,
+        400
+    );
 }
 
 #[test]
 fn panic_is_caught_and_reported() {
     let err = dispatch("boom", req("/boom", &[]), &oxidize::NoServices).unwrap_err();
-    assert_eq!(err, DispatchError::Panic { route: "boom".into(), message: "kaboom".into() });
+    assert_eq!(
+        err,
+        DispatchError::Panic {
+            route: "boom".into(),
+            message: "kaboom".into()
+        }
+    );
 }
 
 #[test]
@@ -144,9 +256,20 @@ fn service_call_success_failure_and_missing() {
     let ok = dispatch("price", req("/price/A1", &[("sku", "A1")]), &FakeCatalog).unwrap();
     assert_eq!((ok.status, ok.body.as_str()), (200, Some("9.5")));
     let failed = dispatch("price", req("/price/B", &[("sku", "B")]), &FakeCatalog).unwrap();
-    assert_eq!(failed.status, 500);
-    assert!(failed.body.contains("App\\\\Catalog::price() failed: unknown sku"), "{}", failed.body);
-    let missing = dispatch("price", req("/price/A1", &[("sku", "A1")]), &oxidize::NoServices).unwrap();
-    assert_eq!(missing.status, 500);
-    assert!(missing.body.contains("not exposed to Rust"), "{}", missing.body);
+    // The detail (PHP exception, SQL, endpoint reply) goes to stderr, not to
+    // the client, unless OXIDIZE_DEBUG_ERRORS is on (tests/debug_errors_tests.rs).
+    assert_eq!(
+        (failed.status, failed.body.as_str()),
+        (500, Some(r#"{"error":"Internal Server Error"}"#))
+    );
+    let missing = dispatch(
+        "price",
+        req("/price/A1", &[("sku", "A1")]),
+        &oxidize::NoServices,
+    )
+    .unwrap();
+    assert_eq!(
+        (missing.status, missing.body.as_str()),
+        (500, Some(r#"{"error":"Internal Server Error"}"#))
+    );
 }

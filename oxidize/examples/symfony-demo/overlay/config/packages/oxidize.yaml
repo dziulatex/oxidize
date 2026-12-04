@@ -1,0 +1,13 @@
+oxidize:
+    # Mode B: lets the native Rust server call PHP services (empty = disabled).
+    service_endpoint_secret: '%env(OXIDIZE_SERVICE_SECRET)%'
+    # PHP services Rust may call besides the #[AsRustService] classes: the
+    # translator (the RSS channel's title and description).
+    services: ['translator']
+    # The defaults plus dbal: the ported endpoints query through ctx.dbal().
+    state_ops: [session, attributes, user, is_granted, flash, cache, twig, dbal]
+    # The per-route toggle for production: serve a PHP route with a Rust handler
+    # (remove the line to switch back). The case study keeps both reachable under
+    # their own paths instead, to compare them side by side.
+    # replace:
+    #     blog_rss: rust_blog_rss

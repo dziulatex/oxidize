@@ -28,10 +28,50 @@ final class ServiceBridge
         private readonly ?SessionFactoryInterface $sessionFactory = null,
         /** @var iterable<Ops\StateOps> */
         private readonly iterable $ops = [],
+        /** @var list<string>|null enabled families of built-in state operations (oxidize.state_ops); null = all */
+        private readonly ?array $stateOps = null,
     ) {
     }
 
+    /** Built-in state operation families (the part of the op name before the first dot). */
+    public const STATE_OP_FAMILIES = ['session', 'attributes', 'user', 'is_granted', 'flash', 'cache', 'twig', 'validate', 'serializer', 'event', 'dbal'];
+
+    /**
+     * Enabled by default. The others (arbitrary SQL, denormalizing or
+     * instantiating any class) need an explicit opt-in in oxidize.state_ops.
+     */
+    public const DEFAULT_STATE_OPS = ['session', 'attributes', 'user', 'is_granted', 'flash', 'cache', 'twig'];
+
     private ?Request $entered = null;
+
+    /** Debug mode with the profiler: each call from Rust is a Stopwatch event (see Profiler\StopwatchKernel). */
+    private ?\Symfony\Component\Stopwatch\Stopwatch $stopwatch = null;
+
+    public function setStopwatch(?\Symfony\Component\Stopwatch\Stopwatch $stopwatch): void
+    {
+        $this->stopwatch = $stopwatch;
+    }
+
+    /**
+     * @template T
+     * @param \Closure(): T $call
+     * @return T
+     */
+    private function timed(string $name, \Closure $call): mixed
+    {
+        if (null === $this->stopwatch) {
+            return $call();
+        }
+        $event = 'php: '.$name;
+        $this->stopwatch->start($event, 'oxidize');
+        try {
+            return $call();
+        } finally {
+            if ($this->stopwatch->isStarted($event)) {
+                $this->stopwatch->stop($event);
+            }
+        }
+    }
 
     /**
      * Fast path: makes `$request` the current request (with a session) for the
@@ -68,6 +108,19 @@ final class ServiceBridge
      */
     public function state(string $op, array $args): array
     {
+        if (null !== $this->stopwatch) {
+            return $this->timed('state '.$op, fn (): array => $this->stateEnvelope($op, $args));
+        }
+
+        return $this->stateEnvelope($op, $args);
+    }
+
+    /**
+     * @param list<mixed> $args
+     * @return array{ok: bool, value?: mixed, error?: string}
+     */
+    private function stateEnvelope(string $op, array $args): array
+    {
         try {
             return ['ok' => true, 'value' => $this->normalize($this->stateOp($op, $args))];
         } catch (\Throwable $e) {
@@ -78,6 +131,10 @@ final class ServiceBridge
     /** @param list<mixed> $args */
     private function stateOp(string $op, array $args): mixed
     {
+        $family = explode('.', $op, 2)[0];
+        if (null !== $this->stateOps && \in_array($family, self::STATE_OP_FAMILIES, true) && !\in_array($family, $this->stateOps, true)) {
+            throw new \LogicException(\sprintf('State operation "%s" is disabled: add "%s" to oxidize.state_ops.', $op, $family));
+        }
         $request = $this->requests?->getCurrentRequest();
         $session = static function () use ($request) {
             if (null === $request || !$request->hasSession()) {
@@ -135,9 +192,22 @@ final class ServiceBridge
      */
     public function call(string $id, string $method, array $args): array
     {
+        if (null !== $this->stopwatch) {
+            return $this->timed($id.'::'.$method, fn (): array => $this->callEnvelope($id, $method, $args));
+        }
+
+        return $this->callEnvelope($id, $method, $args);
+    }
+
+    /**
+     * @param list<mixed> $args
+     * @return array{ok: bool, value?: mixed, error?: string}
+     */
+    private function callEnvelope(string $id, string $method, array $args): array
+    {
         try {
             $service = $this->services->get($id);
-            if (!\is_callable([$service, $method])) {
+            if (!self::callable($service, $method)) {
                 return ['ok' => false, 'error' => \sprintf('Method %s::%s() does not exist or is not public', get_debug_type($service), $method)];
             }
 
@@ -145,6 +215,22 @@ final class ServiceBridge
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => get_debug_type($e).': '.$e->getMessage()];
         }
+    }
+
+    /**
+     * What Rust may call on an exposed service: its public instance methods,
+     * declared or inherited, but no magic method (`__call`, `__invoke`,
+     * `__destruct`, `__unserialize`, ...) and nothing only reachable through
+     * `__call` / `__callStatic`.
+     */
+    private static function callable(object $service, string $method): bool
+    {
+        if ('' === $method || str_starts_with($method, '__') || !method_exists($service, $method)) {
+            return false;
+        }
+        $reflection = new \ReflectionMethod($service, $method);
+
+        return $reflection->isPublic() && !$reflection->isStatic() && !$reflection->isAbstract();
     }
 
     /** Converts a PHP value to plain data (arrays and scalars) for Rust. */

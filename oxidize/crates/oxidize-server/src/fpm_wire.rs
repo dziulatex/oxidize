@@ -5,7 +5,6 @@
 use crate::fpm::Fpm;
 use serde_json::Value;
 use std::io::Read;
-use std::net::TcpStream;
 
 /// Path of the scope request (an older bundle answers 404 there: no side effects).
 pub const SCOPE_PATH: &str = "/_oxidize/scope";
@@ -67,7 +66,13 @@ pub fn stdin_frame(payload: &[u8]) -> Vec<u8> {
 }
 
 /// FastCGI params of the scope request.
-pub fn scope_params(fpm: &Fpm, secret: &str, headers: &[(String, String)]) -> Vec<(String, String)> {
+pub fn scope_params(
+    fpm: &Fpm,
+    secret: &str,
+    headers: &[(String, String)],
+    peer: Option<std::net::SocketAddr>,
+) -> Vec<(String, String)> {
+    let (remote_addr, remote_port) = crate::fpm::remote(peer);
     let mut p: Vec<(String, String)> = [
         ("GATEWAY_INTERFACE", "CGI/1.1"),
         ("SERVER_SOFTWARE", "oxidize-server"),
@@ -81,18 +86,20 @@ pub fn scope_params(fpm: &Fpm, secret: &str, headers: &[(String, String)]) -> Ve
         ("QUERY_STRING", ""),
         ("SERVER_NAME", "localhost"),
         ("SERVER_PORT", "80"),
-        ("REMOTE_ADDR", "127.0.0.1"),
-        ("REMOTE_PORT", "0"),
         ("CONTENT_TYPE", SCOPE_CONTENT_TYPE),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
     p.push(("CONTENT_LENGTH".into(), DECLARED_LENGTH.to_string()));
+    p.push(("REMOTE_ADDR".into(), remote_addr));
+    p.push(("REMOTE_PORT".into(), remote_port.to_string()));
     for (name, value) in headers {
         let lower = name.to_ascii_lowercase();
         // httpoxy: never forward a Proxy header; the body headers travel in the meta frame.
-        if matches!(lower.as_str(), "content-type" | "content-length" | "proxy") || lower.starts_with("x-oxidize-") {
+        if matches!(lower.as_str(), "content-type" | "content-length" | "proxy")
+            || lower.starts_with("x-oxidize-")
+        {
             continue;
         }
         let key = format!("HTTP_{}", lower.replace('-', "_").to_ascii_uppercase());
@@ -109,12 +116,15 @@ pub fn scope_params(fpm: &Fpm, secret: &str, headers: &[(String, String)]) -> Ve
 }
 
 /// What reading the PHP side produced.
-pub(crate) enum Read1 {
+#[derive(Debug, PartialEq, Eq)]
+pub enum Read1 {
     Stdout(Vec<u8>),
     End,
 }
 
-pub(crate) fn read_record(stream: &mut TcpStream) -> std::io::Result<Read1> {
+/// Reads FastCGI records until STDOUT data or the end of the request
+/// (STDERR is logged, other records are skipped).
+pub fn read_record(stream: &mut impl Read) -> std::io::Result<Read1> {
     loop {
         let mut head = [0u8; 8];
         stream.read_exact(&mut head)?;
@@ -124,7 +134,10 @@ pub(crate) fn read_record(stream: &mut TcpStream) -> std::io::Result<Read1> {
         body.truncate(u16::from_be_bytes([head[4], head[5]]) as usize);
         match head[1] {
             STDOUT => return Ok(Read1::Stdout(body)),
-            STDERR if !body.is_empty() => eprintln!("php-fpm stderr: {}", String::from_utf8_lossy(&body).trim_end()),
+            STDERR if !body.is_empty() => tracing::warn!(
+                "php-fpm stderr: {}",
+                String::from_utf8_lossy(&body).trim_end()
+            ),
             END_REQUEST => return Ok(Read1::End),
             _ => {}
         }
@@ -132,28 +145,117 @@ pub(crate) fn read_record(stream: &mut TcpStream) -> std::io::Result<Read1> {
 }
 
 /// Takes the next complete frame line out of `buf`; stray lines are dropped.
-pub fn take_frame(buf: &mut Vec<u8>) -> Option<Result<Value, String>> {
+/// With a `nonce`, a frame line without it is a protocol violation (output
+/// pushed past the channel's buffers that looks like a frame).
+pub fn take_frame(buf: &mut Vec<u8>, nonce: Option<&str>) -> Option<Result<Value, String>> {
     while let Some(i) = buf.iter().position(|&b| b == b'\n') {
         let line: Vec<u8> = buf.drain(..=i).collect();
         let line = &line[..line.len() - 1];
         if line.first() == Some(&FRAME_MARK) {
-            return Some(serde_json::from_slice(&line[1..]).map_err(|e| format!("malformed scope frame: {e}")));
+            return Some(match nonce {
+                Some(nonce) => parse_frame(line, nonce).ok_or_else(|| {
+                    "a scope frame without this scope's nonce (forged output?)".to_string()
+                }),
+                None => serde_json::from_slice(&line[1..])
+                    .map_err(|e| format!("malformed scope frame: {e}")),
+            });
         }
         if !line.iter().all(u8::is_ascii_whitespace) {
-            eprintln!("oxidize-server: stray output in a request scope: {}", String::from_utf8_lossy(line));
+            tracing::warn!(
+                "stray output in a request scope: {}",
+                String::from_utf8_lossy(line)
+            );
         }
     }
     None
 }
 
-/// Offset of the first complete frame line in `buf`.
-pub(crate) fn frame_line(buf: &[u8]) -> Option<usize> {
-    let mut start = 0;
-    while let Some(len) = buf[start..].iter().position(|&b| b == b'\n') {
-        if buf[start] == FRAME_MARK {
-            return Some(start);
-        }
-        start += len + 1;
+/// Longest frame line PHP may send inside a scope (a reply carrying a large
+/// value): output beyond it without a newline ends the scope instead of
+/// growing the buffer without bound.
+pub const MAX_FRAME_LINE: usize = 256 * 1024 * 1024;
+
+/// Appends STDOUT bytes of a scope to `buf`; returns whether the buffer may now
+/// hold a complete line. Only new bytes are searched for `\n`, so output
+/// without newlines costs linear time instead of a rescan of the whole buffer
+/// per FastCGI record.
+pub fn push_stdout(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<bool, String> {
+    buf.extend_from_slice(bytes);
+    let complete = bytes.contains(&b'\n');
+    if !complete && buf.len() > MAX_FRAME_LINE {
+        return Err(format!(
+            "more than {MAX_FRAME_LINE} bytes of output without a newline"
+        ));
     }
-    None
+    Ok(complete)
+}
+
+/// Whether a CGI head declares the scope stream (`Content-Type:
+/// application/x-oxidize-scope`, set by the bundle's `ScopeChannel::start()`).
+/// Anything else is Symfony's own answer: its body is never parsed for frames.
+pub fn is_scope_stream(head: &[u8]) -> bool {
+    String::from_utf8_lossy(head).lines().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("content-type")
+                && value
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .eq_ignore_ascii_case(SCOPE_CONTENT_TYPE)
+        })
+    })
+}
+
+/// Where the first non-blank line of `buf` starts and ends (its `\n`), once
+/// it is complete: the `opened` frame must be exactly that line (no output
+/// may come before it).
+pub fn first_line(buf: &[u8]) -> Option<(usize, usize)> {
+    let start = buf.iter().position(|b| !b.is_ascii_whitespace())?;
+    let len = buf[start..].iter().position(|&b| b == b'\n')?;
+    Some((start, start + len))
+}
+
+/// Parses a frame line (0x1E + JSON) that must carry `nonce` in `n`; `None`
+/// for anything else (stray output, a forged or another scope's frame).
+pub fn parse_frame(line: &[u8], nonce: &str) -> Option<Value> {
+    let json = line.strip_prefix(&[FRAME_MARK])?;
+    let frame: Value = serde_json::from_slice(json).ok()?;
+    let given = frame["n"].as_str()?;
+    crate::scope::same_secret(given, nonce).then_some(frame)
+}
+
+/// How far the start of a scope response got (see `fpm_scope::open`).
+#[derive(Debug, PartialEq)]
+pub enum ScopeStart {
+    /// The CGI head or the first body line is not complete yet.
+    Incomplete,
+    /// Symfony's own answer (no scope Content-Type): read it to its end.
+    Answer,
+    /// The scope opened: the `opened` frame, and where the bytes after its line start.
+    Opened(Value, usize),
+    /// A scope stream whose first line is not this scope's `opened` frame.
+    Refused,
+}
+
+/// Decides from the raw STDOUT bytes read so far whether the scope opened.
+/// Only a response declaring the scope stream (its Content-Type) may open
+/// it, and only with `opened` as its very first line carrying this scope's
+/// nonce: an answer reflecting request data (an error page, a refusal) can
+/// never pass for a frame.
+pub fn scope_start(raw: &[u8], nonce: &str) -> ScopeStart {
+    let Some(at) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return ScopeStart::Incomplete;
+    };
+    let at = at + 4;
+    if !is_scope_stream(&raw[..at]) {
+        return ScopeStart::Answer;
+    }
+    let Some((start, end)) = first_line(&raw[at..]) else {
+        return ScopeStart::Incomplete;
+    };
+    match parse_frame(&raw[at + start..at + end], nonce) {
+        Some(frame) if frame["t"] == "opened" => ScopeStart::Opened(frame, at + end + 1),
+        _ => ScopeStart::Refused,
+    }
 }

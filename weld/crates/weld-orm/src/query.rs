@@ -93,7 +93,10 @@ impl Condition {
                 }
             }
             Condition::In(c, vs) => {
-                let ps = vs.iter().map(|v| to_expr(v, c.ty, backend)).collect::<Result<Vec<_>>>()?;
+                let ps = vs
+                    .iter()
+                    .map(|v| to_expr(v, c.ty, backend))
+                    .collect::<Result<Vec<_>>>()?;
                 c.expr().is_in(ps)
             }
             Condition::Null(c, true) => c.expr().is_null(),
@@ -144,10 +147,19 @@ impl<E, V> Copy for Field<E, V> {}
 
 impl<E: Entity, V: DbValue> Field<E, V> {
     pub const fn new(field: &'static str, column: &'static str, ty: DoctrineType) -> Self {
-        Field { field, column, ty, _p: PhantomData }
+        Field {
+            field,
+            column,
+            ty,
+            _p: PhantomData,
+        }
     }
     pub fn column_ref(&self) -> ColumnRef {
-        ColumnRef { alias: E::metadata().table.clone(), column: self.column.into(), ty: self.ty }
+        ColumnRef {
+            alias: E::metadata().table.clone(),
+            column: self.column.into(),
+            ty: self.ty,
+        }
     }
     fn cmp(&self, op: Op, v: impl Into<V>) -> Condition {
         Condition::Cmp(self.column_ref(), op, v.into().to_value())
@@ -171,7 +183,10 @@ impl<E: Entity, V: DbValue> Field<E, V> {
         self.cmp(Op::Lte, v)
     }
     pub fn is_in<I: IntoIterator<Item = V>>(&self, values: I) -> Condition {
-        Condition::In(self.column_ref(), values.into_iter().map(|v| v.to_value()).collect())
+        Condition::In(
+            self.column_ref(),
+            values.into_iter().map(|v| v.to_value()).collect(),
+        )
     }
     pub fn is_null(&self) -> Condition {
         Condition::Null(self.column_ref(), true)
@@ -199,16 +214,27 @@ impl<S, T> Copy for Assoc<S, T> {}
 
 impl<S: Entity, T: Entity> Assoc<S, T> {
     pub const fn new(field: &'static str) -> Self {
-        Assoc { field, _p: PhantomData }
+        Assoc {
+            field,
+            _p: PhantomData,
+        }
     }
     /// `S.<field> = id` on an owning to-one association (compares the foreign key).
     pub fn eq_id(&self, id: impl Into<Value>) -> Result<Condition> {
         let meta = S::metadata();
         let k = meta.associations.iter().position(|a| a.field == self.field);
-        let col = S::columns().iter().find(|c| c.association.is_some() && c.association == k);
-        let col = col.ok_or_else(|| Error::Mapping(format!("{}#{} has no join column", meta.name, self.field)))?;
+        let col = S::columns()
+            .iter()
+            .find(|c| c.association.is_some() && c.association == k);
+        let col = col.ok_or_else(|| {
+            Error::Mapping(format!("{}#{} has no join column", meta.name, self.field))
+        })?;
         Ok(Condition::Cmp(
-            ColumnRef { alias: meta.table.clone(), column: col.name.clone(), ty: col.ty },
+            ColumnRef {
+                alias: meta.table.clone(),
+                column: col.name.clone(),
+                ty: col.ty,
+            },
             Op::Eq,
             id.into(),
         ))
@@ -302,8 +328,11 @@ impl<T: Entity> QueryBuilder<T> {
         let mut q = if count {
             let (id_col, _) = sql::id_column(meta)?;
             let mut q = sea_query::Query::select();
-            q.expr(Func::count_distinct(Expr::col((ident(alias), ident(id_col)))))
-                .from_as(ident(&meta.table), ident(alias));
+            q.expr(Func::count_distinct(Expr::col((
+                ident(alias),
+                ident(id_col),
+            ))))
+            .from_as(ident(&meta.table), ident(alias));
             q
         } else {
             sql::select_entity(meta, T::columns(), alias)
@@ -344,7 +373,10 @@ impl<T: Entity> QueryBuilder<T> {
         let stmt = self.em.database().build(&self.statement(false)?);
         let handles = self.em.fetch_entities::<T>(&stmt).await?;
         let mut seen = std::collections::HashSet::new();
-        let handles: Vec<_> = handles.into_iter().filter(|h| seen.insert(h.id().key())).collect();
+        let handles: Vec<_> = handles
+            .into_iter()
+            .filter(|h| seen.insert(h.id().key()))
+            .collect();
         for path in &self.with {
             self.em.load(&handles, path).await?;
         }
@@ -354,7 +386,10 @@ impl<T: Entity> QueryBuilder<T> {
     pub async fn get_one_or_null(self) -> Result<Option<Handle<T>>> {
         let mut all = self.limit(2).get_result().await?;
         if all.len() > 1 {
-            return Err(Error::NoResult(format!("more than one {} matched", T::metadata().name)));
+            return Err(Error::NoResult(format!(
+                "more than one {} matched",
+                T::metadata().name
+            )));
         }
         Ok(all.pop())
     }
@@ -369,7 +404,11 @@ impl<T: Entity> QueryBuilder<T> {
     pub async fn count(self) -> Result<i64> {
         let stmt = self.em.database().build(&self.statement(true)?);
         let rows = self.em.fetch_rows(&stmt).await?;
-        match rows.first().map(|r| r.get(0, DoctrineType::Bigint)).transpose()? {
+        match rows
+            .first()
+            .map(|r| r.get(0, DoctrineType::Bigint))
+            .transpose()?
+        {
             Some(Value::Int(n)) => Ok(n),
             _ => Ok(0),
         }
@@ -391,7 +430,9 @@ fn join_specs<S: Entity, U: Entity>(field: &str, kind: JoinType) -> Result<Vec<J
         on: (la.into(), lc.into(), ra.into(), rc.into()),
     };
     if let Some(jc) = assoc.join_column() {
-        return Ok(vec![spec(&u.table, &u.table, &u.table, u_id, &s.table, &jc.name)]);
+        return Ok(vec![spec(
+            &u.table, &u.table, &u.table, u_id, &s.table, &jc.name,
+        )]);
     }
     if assoc.kind == crate::metadata::AssociationKind::ManyToMany {
         let (jt, own, other) = join_table_for(&s.name, assoc)?;
@@ -405,5 +446,7 @@ fn join_specs<S: Entity, U: Entity>(field: &str, kind: JoinType) -> Result<Vec<J
         .association(mapped_by)
         .and_then(|a| a.join_column())
         .ok_or_else(|| Error::Mapping(format!("{}#{mapped_by} has no join column", u.name)))?;
-    Ok(vec![spec(&u.table, &u.table, &u.table, &back.name, &s.table, s_id)])
+    Ok(vec![spec(
+        &u.table, &u.table, &u.table, &back.name, &s.table, s_id,
+    )])
 }

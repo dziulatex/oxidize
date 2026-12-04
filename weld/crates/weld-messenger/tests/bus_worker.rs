@@ -23,21 +23,31 @@ fn options(limit: u64) -> WorkerOptions {
 async fn unrouted_messages_are_handled_synchronously_with_results() {
     let m = Messenger::builder()
         .handlers(HandlersLocator::new())
-        .handler(HandlerDescriptor::new("total", |o: OrderPlaced| async move {
-            Ok::<_, HandlerError>(o.amount_cents * 2)
-        }))
+        .handler(HandlerDescriptor::new(
+            "total",
+            |o: OrderPlaced| async move { Ok::<_, HandlerError>(o.amount_cents * 2) },
+        ))
         .build()
         .unwrap();
     let env = m.dispatch(order("o-1"), vec![]).await.unwrap();
     let handled = env.last::<HandledStamp>().unwrap();
-    assert_eq!((handled.handler_name.as_str(), &handled.result), ("total", &serde_json::json!(8500)));
+    assert_eq!(
+        (handled.handler_name.as_str(), &handled.result),
+        ("total", &serde_json::json!(8500))
+    );
     assert_eq!(env.last::<BusNameStamp>().unwrap().bus_name, DEFAULT_BUS);
 }
 
 #[tokio::test]
 async fn missing_handler_is_an_error_unless_allowed() {
-    let m = Messenger::builder().handlers(HandlersLocator::new()).build().unwrap();
-    assert!(matches!(m.dispatch(order("o"), vec![]).await, Err(MessengerError::NoHandler { .. })));
+    let m = Messenger::builder()
+        .handlers(HandlersLocator::new())
+        .build()
+        .unwrap();
+    assert!(matches!(
+        m.dispatch(order("o"), vec![]).await,
+        Err(MessengerError::NoHandler { .. })
+    ));
     let m = Messenger::builder()
         .handlers(HandlersLocator::new())
         .allow_no_handlers(DEFAULT_BUS)
@@ -57,15 +67,31 @@ async fn routed_messages_are_sent_not_handled() {
         .route("App\\Message\\Interop\\*", ["orders"])
         .build()
         .unwrap();
-    let env = m.dispatch(order("o-1"), vec![DelayStamp::new(10).into()]).await.unwrap();
-    assert_eq!(env.last::<SentStamp>().unwrap().sender_alias.as_deref(), Some("orders"));
+    let env = m
+        .dispatch(order("o-1"), vec![DelayStamp::new(10).into()])
+        .await
+        .unwrap();
+    assert_eq!(
+        env.last::<SentStamp>().unwrap().sender_alias.as_deref(),
+        Some("orders")
+    );
     assert!(env.last::<HandledStamp>().is_none());
     assert_eq!(q.sent().len(), 1);
     // TransportNamesStamp overrides the routing
-    m.dispatch(order("o-2"), vec![TransportNamesStamp::new(["other"]).into()]).await.unwrap();
+    m.dispatch(
+        order("o-2"),
+        vec![TransportNamesStamp::new(["other"]).into()],
+    )
+    .await
+    .unwrap();
     assert_eq!((q.sent().len(), other.sent().len()), (1, 1));
     // unknown transport in a stamp
-    let err = m.dispatch(order("o-3"), vec![TransportNamesStamp::new(["nope"]).into()]).await;
+    let err = m
+        .dispatch(
+            order("o-3"),
+            vec![TransportNamesStamp::new(["nope"]).into()],
+        )
+        .await;
     assert!(matches!(err, Err(MessengerError::Config(_))));
 }
 
@@ -73,7 +99,9 @@ async fn routed_messages_are_sent_not_handled() {
 async fn sync_transport_handles_immediately() {
     let m = Messenger::builder()
         .handlers(HandlersLocator::new())
-        .handler(HandlerDescriptor::new("h", |_: OrderPlaced| async { Ok::<_, HandlerError>("done") }))
+        .handler(HandlerDescriptor::new("h", |_: OrderPlaced| async {
+            Ok::<_, HandlerError>("done")
+        }))
         .transport_dsn("sync", "sync://")
         .route_type::<OrderPlaced, _, _>(["sync"])
         .build()
@@ -85,7 +113,11 @@ async fn sync_transport_handles_immediately() {
 
 #[tokio::test]
 async fn routing_to_an_unknown_transport_fails_at_build() {
-    let err = Messenger::builder().route("X", ["missing"]).build().err().unwrap();
+    let err = Messenger::builder()
+        .route("X", ["missing"])
+        .build()
+        .err()
+        .unwrap();
     assert!(err.to_string().contains("missing"));
 }
 
@@ -118,12 +150,21 @@ async fn handlers_respect_priority_bus_and_from_transport() {
     assert_eq!(*calls.lock().unwrap(), ["high", "low"]);
     calls.lock().unwrap().clear();
 
-    m.dispatch(order("b"), vec![TransportNamesStamp::new(["q"]).into()]).await.unwrap();
-    Worker::new(Arc::clone(&m), ["q"], options(1)).run().await.unwrap();
+    m.dispatch(order("b"), vec![TransportNamesStamp::new(["q"]).into()])
+        .await
+        .unwrap();
+    Worker::new(Arc::clone(&m), ["q"], options(1))
+        .run()
+        .await
+        .unwrap();
     assert_eq!(*calls.lock().unwrap(), ["high", "only_from_q", "low"]);
     calls.lock().unwrap().clear();
 
-    m.bus_named("command.bus").unwrap().dispatch(order("c"), vec![]).await.unwrap();
+    m.bus_named("command.bus")
+        .unwrap()
+        .dispatch(order("c"), vec![])
+        .await
+        .unwrap();
     assert_eq!(*calls.lock().unwrap(), ["high", "other_bus", "low"]);
 }
 
@@ -148,20 +189,42 @@ async fn worker_retries_then_moves_to_the_failure_transport() {
             .build()
             .unwrap(),
     );
-    m.dispatch(FailingTask { id: "f".into() }, vec![]).await.unwrap();
-    let stats = Worker::new(Arc::clone(&m), ["q"], options(3)).run().await.unwrap();
+    m.dispatch(FailingTask { id: "f".into() }, vec![])
+        .await
+        .unwrap();
+    let stats = Worker::new(Arc::clone(&m), ["q"], options(3))
+        .run()
+        .await
+        .unwrap();
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
-    assert_eq!(stats, WorkerStats { handled: 0, failed: 3, retried: 2, sent_to_failure_transport: 1 });
+    assert_eq!(
+        stats,
+        WorkerStats {
+            handled: 0,
+            failed: 3,
+            retried: 2,
+            sent_to_failure_transport: 1
+        }
+    );
     assert!(q.queued().is_empty());
     assert_eq!(q.rejected().len(), 3);
 
     let dead = failed.queued();
     assert_eq!(dead.len(), 1);
     let env = &dead[0];
-    assert_eq!(env.last::<SentToFailureTransportStamp>().unwrap().original_receiver_name, "q");
+    assert_eq!(
+        env.last::<SentToFailureTransportStamp>()
+            .unwrap()
+            .original_receiver_name,
+        "q"
+    );
     assert_eq!(env.last::<DelayStamp>().unwrap().delay, 0);
     // retries 1 and 2, then the failure transport's RedeliveryStamp(0)
-    let counts: Vec<u32> = env.all::<RedeliveryStamp>().iter().map(|s| s.retry_count).collect();
+    let counts: Vec<u32> = env
+        .all::<RedeliveryStamp>()
+        .iter()
+        .map(|s| s.retry_count)
+        .collect();
     assert_eq!(counts, [1, 2, 0]);
     let delays: Vec<i64> = env.all::<DelayStamp>().iter().map(|s| s.delay).collect();
     assert_eq!(delays, [10, 20, 0]);
@@ -184,16 +247,19 @@ async fn unrecoverable_errors_skip_retries_and_recoverable_ones_ignore_the_limit
             .handler(HandlerDescriptor::new("never", |_: FailingTask| async {
                 Err::<(), _>(HandlerError::unrecoverable("bad input"))
             }))
-            .handler(HandlerDescriptor::new("again", move |_: InvoiceRequested| {
-                let n = a.fetch_add(1, Ordering::SeqCst);
-                async move {
-                    if n < 3 {
-                        Err(HandlerError::recoverable("busy").with_retry_delay(1))
-                    } else {
-                        Ok(())
+            .handler(HandlerDescriptor::new(
+                "again",
+                move |_: InvoiceRequested| {
+                    let n = a.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        if n < 3 {
+                            Err(HandlerError::recoverable("busy").with_retry_delay(1))
+                        } else {
+                            Ok(())
+                        }
                     }
-                }
-            }))
+                },
+            ))
             .transport("q", q.clone())
             .transport("failed", failed.clone())
             .retry_strategy("q", MultiplierRetryStrategy::new(1, 1, 1.0, 0))
@@ -202,14 +268,34 @@ async fn unrecoverable_errors_skip_retries_and_recoverable_ones_ignore_the_limit
             .build()
             .unwrap(),
     );
-    m.dispatch(FailingTask { id: "x".into() }, vec![]).await.unwrap();
-    let stats = Worker::new(Arc::clone(&m), ["q"], options(1)).run().await.unwrap();
+    m.dispatch(FailingTask { id: "x".into() }, vec![])
+        .await
+        .unwrap();
+    let stats = Worker::new(Arc::clone(&m), ["q"], options(1))
+        .run()
+        .await
+        .unwrap();
     assert_eq!((stats.retried, stats.sent_to_failure_transport), (0, 1));
 
-    let invoice = InvoiceRequested { order_id: "o".into(), total_cents: 1, currency: "EUR".into() };
+    let invoice = InvoiceRequested {
+        order_id: "o".into(),
+        total_cents: 1,
+        currency: "EUR".into(),
+    };
     m.dispatch(invoice, vec![]).await.unwrap();
-    let stats = Worker::new(Arc::clone(&m), ["q"], options(4)).run().await.unwrap();
-    assert_eq!(stats, WorkerStats { handled: 1, failed: 3, retried: 3, sent_to_failure_transport: 0 });
+    let stats = Worker::new(Arc::clone(&m), ["q"], options(4))
+        .run()
+        .await
+        .unwrap();
+    assert_eq!(
+        stats,
+        WorkerStats {
+            handled: 1,
+            failed: 3,
+            retried: 3,
+            sent_to_failure_transport: 0
+        }
+    );
     assert_eq!(failed.queued().len(), 1);
 }
 
@@ -228,7 +314,13 @@ async fn a_retry_skips_handlers_that_already_succeeded() {
             }))
             .handler(HandlerDescriptor::new("flaky", move |_: OrderPlaced| {
                 let n = f.fetch_add(1, Ordering::SeqCst);
-                async move { if n == 0 { Err(HandlerError::new("first time")) } else { Ok(()) } }
+                async move {
+                    if n == 0 {
+                        Err(HandlerError::new("first time"))
+                    } else {
+                        Ok(())
+                    }
+                }
             }))
             .transport("q", q.clone())
             .retry_strategy("q", MultiplierRetryStrategy::new(3, 1, 1.0, 0))
@@ -237,9 +329,18 @@ async fn a_retry_skips_handlers_that_already_succeeded() {
             .unwrap(),
     );
     m.dispatch(order("o"), vec![]).await.unwrap();
-    let stats = Worker::new(Arc::clone(&m), ["q"], options(2)).run().await.unwrap();
+    let stats = Worker::new(Arc::clone(&m), ["q"], options(2))
+        .run()
+        .await
+        .unwrap();
     assert_eq!((stats.handled, stats.failed), (1, 1));
-    assert_eq!((ok_calls.load(Ordering::SeqCst), fail_calls.load(Ordering::SeqCst)), (1, 2));
+    assert_eq!(
+        (
+            ok_calls.load(Ordering::SeqCst),
+            fail_calls.load(Ordering::SeqCst)
+        ),
+        (1, 2)
+    );
 }
 
 #[tokio::test]
@@ -266,7 +367,10 @@ async fn worker_honours_the_delay_and_receiver_priority() {
     delayed.push(DelayStamp::new(150).into());
     m.dispatch(order("high-delayed"), delayed).await.unwrap();
     let started = std::time::Instant::now();
-    Worker::new(Arc::clone(&m), ["high", "low"], options(3)).run().await.unwrap();
+    Worker::new(Arc::clone(&m), ["high", "low"], options(3))
+        .run()
+        .await
+        .unwrap();
     assert_eq!(*seen.lock().unwrap(), ["high-1", "low-1", "high-delayed"]);
     assert!(started.elapsed() >= Duration::from_millis(150));
 }
@@ -279,20 +383,37 @@ async fn stop_handle_and_time_limit_end_the_worker() {
             .build()
             .unwrap(),
     );
-    let w = Worker::new(Arc::clone(&m), ["q"], WorkerOptions { sleep: Duration::from_secs(60), ..Default::default() });
+    let w = Worker::new(
+        Arc::clone(&m),
+        ["q"],
+        WorkerOptions {
+            sleep: Duration::from_secs(60),
+            ..Default::default()
+        },
+    );
     let stop = w.stop_handle();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(50)).await;
         stop.stop();
     });
-    tokio::time::timeout(Duration::from_secs(5), w.run()).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), w.run())
+        .await
+        .unwrap()
+        .unwrap();
 
     let w = Worker::new(
         m,
         ["q"],
-        WorkerOptions { time_limit: Some(Duration::from_millis(30)), sleep: Duration::from_millis(5), ..Default::default() },
+        WorkerOptions {
+            time_limit: Some(Duration::from_millis(30)),
+            sleep: Duration::from_millis(5),
+            ..Default::default()
+        },
     );
-    tokio::time::timeout(Duration::from_secs(5), w.run()).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), w.run())
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[test]

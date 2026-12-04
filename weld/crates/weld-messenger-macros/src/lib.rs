@@ -43,7 +43,11 @@ fn parse_args(args: TokenStream2) -> syn::Result<Vec<(String, Expr, Span)>> {
         .into_iter()
         .map(|m| match m {
             Meta::NameValue(nv) => {
-                let key = nv.path.get_ident().map(|i| i.to_string()).unwrap_or_default();
+                let key = nv
+                    .path
+                    .get_ident()
+                    .map(|i| i.to_string())
+                    .unwrap_or_default();
                 Ok((key, nv.value, nv.path.span()))
             }
             other => Err(syn::Error::new(other.span(), "expected `key = value`")),
@@ -66,20 +70,36 @@ fn expand_message(args: TokenStream2, input: TokenStream2) -> syn::Result<TokenS
     let (ident, generics) = match &item {
         Item::Struct(s) => (&s.ident, &s.generics),
         Item::Enum(e) => (&e.ident, &e.generics),
-        other => return Err(syn::Error::new(other.span(), "#[message] goes on a struct or an enum")),
+        other => {
+            return Err(syn::Error::new(
+                other.span(),
+                "#[message] goes on a struct or an enum",
+            ))
+        }
     };
     if !generics.params.is_empty() {
-        return Err(syn::Error::new(generics.span(), "#[message] types cannot be generic"));
+        return Err(syn::Error::new(
+            generics.span(),
+            "#[message] types cannot be generic",
+        ));
     }
     let mut php = None;
     for (key, value, span) in parse_args(args)? {
         match key.as_str() {
             "php" => php = Some(lit_str(&value)?),
-            _ => return Err(syn::Error::new(span, "unknown option; expected `php = \"App\\\\Message\\\\X\"`")),
+            _ => {
+                return Err(syn::Error::new(
+                    span,
+                    "unknown option; expected `php = \"App\\\\Message\\\\X\"`",
+                ))
+            }
         }
     }
     let php = php.ok_or_else(|| {
-        syn::Error::new(Span::call_site(), "missing `php = \"App\\\\Message\\\\X\"`: the PHP class of the message")
+        syn::Error::new(
+            Span::call_site(),
+            "missing `php = \"App\\\\Message\\\\X\"`: the PHP class of the message",
+        )
     })?;
     let name = ident.to_string();
     Ok(quote! {
@@ -129,7 +149,10 @@ impl HandlerOptions {
 
     fn merged(&self, over: &HandlerOptions) -> HandlerOptions {
         HandlerOptions {
-            from_transport: over.from_transport.clone().or_else(|| self.from_transport.clone()),
+            from_transport: over
+                .from_transport
+                .clone()
+                .or_else(|| self.from_transport.clone()),
             bus: over.bus.clone().or_else(|| self.bus.clone()),
             priority: over.priority.clone().or_else(|| self.priority.clone()),
             handles: over.handles.clone().or_else(|| self.handles.clone()),
@@ -162,21 +185,37 @@ fn signature(sig: &syn::Signature, opts: &HandlerOptions) -> syn::Result<(Type, 
             FnArg::Receiver(_) => None,
         })
         .collect();
-    let first = typed
-        .first()
-        .ok_or_else(|| syn::Error::new(sig.span(), "a handler takes the message as its first argument"))?;
+    let first = typed.first().ok_or_else(|| {
+        syn::Error::new(
+            sig.span(),
+            "a handler takes the message as its first argument",
+        )
+    })?;
     if let Type::Reference(r) = &*first.ty {
-        return Err(syn::Error::new(r.span(), "take the message by value (it is cloned out of the envelope)"));
+        return Err(syn::Error::new(
+            r.span(),
+            "take the message by value (it is cloned out of the envelope)",
+        ));
     }
     let wants_envelope = match typed.get(1) {
         None => false,
         Some(t) => match &*t.ty {
-            Type::Reference(r) if matches!(&*r.elem, Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Envelope")) => true,
-            other => return Err(syn::Error::new(other.span(), "the optional second argument is `&Envelope`")),
+            Type::Reference(r) if matches!(&*r.elem, Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Envelope")) => {
+                true
+            }
+            other => {
+                return Err(syn::Error::new(
+                    other.span(),
+                    "the optional second argument is `&Envelope`",
+                ))
+            }
         },
     };
     if typed.len() > 2 {
-        return Err(syn::Error::new(typed[2].span(), "a handler takes the message and optionally `&Envelope`"));
+        return Err(syn::Error::new(
+            typed[2].span(),
+            "a handler takes the message and optionally `&Envelope`",
+        ));
     }
     let ty = opts.handles.clone().unwrap_or_else(|| (*first.ty).clone());
     Ok((ty, wants_envelope))
@@ -184,8 +223,18 @@ fn signature(sig: &syn::Signature, opts: &HandlerOptions) -> syn::Result<(Type, 
 
 /// A closure `Fn(&Envelope) -> BoxFuture<..>` calling the handler; `prelude` runs per call
 /// (methods clone their `Arc<Self>` there).
-fn call_body(callee: TokenStream2, prelude: TokenStream2, sig: &syn::Signature, ty: &Type, wants_envelope: bool) -> TokenStream2 {
-    let env_arg = if wants_envelope { quote!(, __env) } else { quote!() };
+fn call_body(
+    callee: TokenStream2,
+    prelude: TokenStream2,
+    sig: &syn::Signature,
+    ty: &Type,
+    wants_envelope: bool,
+) -> TokenStream2 {
+    let env_arg = if wants_envelope {
+        quote!(, __env)
+    } else {
+        quote!()
+    };
     let call = if sig.asyncness.is_some() {
         quote!(#callee(__msg #env_arg).await)
     } else {
@@ -232,21 +281,35 @@ fn expand_handler(args: TokenStream2, input: TokenStream2) -> syn::Result<TokenS
         Item::Impl(mut imp) => {
             let outer = HandlerOptions::parse(args, true)?;
             if imp.trait_.is_some() {
-                return Err(syn::Error::new(imp.span(), "#[as_message_handler] goes on an inherent impl block"));
+                return Err(syn::Error::new(
+                    imp.span(),
+                    "#[as_message_handler] goes on an inherent impl block",
+                ));
             }
             let self_ty = imp.self_ty.clone();
             let mut marked = Vec::new();
             for item in &mut imp.items {
                 if let ImplItem::Fn(m) = item {
-                    let pos = m.attrs.iter().position(|a| a.path().is_ident("as_message_handler"));
+                    let pos = m
+                        .attrs
+                        .iter()
+                        .position(|a| a.path().is_ident("as_message_handler"));
                     if let Some(pos) = pos {
                         let attr = m.attrs.remove(pos);
                         let args = match attr.meta {
                             Meta::Path(_) => TokenStream2::new(),
                             Meta::List(l) => l.tokens,
-                            Meta::NameValue(nv) => return Err(syn::Error::new(nv.span(), "use #[as_message_handler(..)]")),
+                            Meta::NameValue(nv) => {
+                                return Err(syn::Error::new(
+                                    nv.span(),
+                                    "use #[as_message_handler(..)]",
+                                ))
+                            }
                         };
-                        marked.push((m.sig.clone(), outer.merged(&HandlerOptions::parse(args, false)?)));
+                        marked.push((
+                            m.sig.clone(),
+                            outer.merged(&HandlerOptions::parse(args, false)?),
+                        ));
                     }
                 }
             }
@@ -256,7 +319,9 @@ fn expand_handler(args: TokenStream2, input: TokenStream2) -> syn::Result<TokenS
                     None => vec!["__invoke".into(), "handle".into()],
                 };
                 let found = imp.items.iter().find_map(|i| match i {
-                    ImplItem::Fn(m) if wanted.contains(&m.sig.ident.to_string()) => Some(m.sig.clone()),
+                    ImplItem::Fn(m) if wanted.contains(&m.sig.ident.to_string()) => {
+                        Some(m.sig.clone())
+                    }
                     _ => None,
                 });
                 let sig = found.ok_or_else(|| {
@@ -298,6 +363,9 @@ fn expand_handler(args: TokenStream2, input: TokenStream2) -> syn::Result<TokenS
                 }
             })
         }
-        other => Err(syn::Error::new(other.span(), "#[as_message_handler] goes on a function or an impl block")),
+        other => Err(syn::Error::new(
+            other.span(),
+            "#[as_message_handler] goes on a function or an impl block",
+        )),
     }
 }

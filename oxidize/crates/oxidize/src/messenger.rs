@@ -81,12 +81,20 @@ pub fn message_handlers() -> Vec<&'static MessageHandler> {
 }
 
 /// Runs handler `name` on a normalized message. Panics become `HandlerError`s.
-pub fn dispatch_message(name: &str, message: Value, backend: &dyn ServiceBackend) -> Result<Value, HandlerError> {
+pub fn dispatch_message(
+    name: &str,
+    message: Value,
+    backend: &dyn ServiceBackend,
+) -> Result<Value, HandlerError> {
     let h = inventory::iter::<MessageHandler>
         .into_iter()
         .find(|h| h.name == name)
         .ok_or_else(|| HandlerError(format!("No Rust message handler named \"{name}\"")))?;
     let ctx = Ctx::new(backend);
-    catch_unwind(AssertUnwindSafe(|| (h.handler)(message, &ctx)))
-        .unwrap_or_else(|p| Err(HandlerError(format!("Rust message handler \"{name}\" panicked: {}", crate::registry::panic_message(p.as_ref())))))
+    catch_unwind(AssertUnwindSafe(|| (h.handler)(message, &ctx))).unwrap_or_else(|p| {
+        Err(HandlerError(format!(
+            "Rust message handler \"{name}\" panicked: {}",
+            crate::registry::panic_message(p.as_ref())
+        )))
+    })
 }

@@ -7,3 +7,6 @@ oxidize:
     # Per-endpoint switch: this Symfony route is served by a Rust handler.
     replace:
         legacy_greet: rust_greet
+    # Built-in state operations Rust may run. The demo shows all of them;
+    # validate, serializer, event and dbal are opt-in (any class / any SQL).
+    state_ops: [session, attributes, user, is_granted, flash, cache, twig, validate, serializer, event, dbal]

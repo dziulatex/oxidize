@@ -28,11 +28,19 @@ pub async fn dump(em: &EntityManager) -> Result<Json> {
         .with("tags")
         .get_result()
         .await?;
-    let items = em.query::<OrderItem>().order_by(OrderItem::fields().id, Direction::Asc).get_result().await?;
+    let items = em
+        .query::<OrderItem>()
+        .order_by(OrderItem::fields().id, Direction::Asc)
+        .get_result()
+        .await?;
     let mut tags = em.repository::<Tag>().find_all().await?;
     em.load(&tags, "orders").await?;
     tags.sort_by(|a, b| a.read().name.cmp(&b.read().name));
-    let profiles = em.query::<Profile>().order_by(Profile::fields().id, Direction::Asc).get_result().await?;
+    let profiles = em
+        .query::<Profile>()
+        .order_by(Profile::fields().id, Direction::Asc)
+        .get_result()
+        .await?;
 
     let customers: Vec<Json> = customers
         .iter()
@@ -107,7 +115,9 @@ pub async fn dump(em: &EntityManager) -> Result<Json> {
             })
         })
         .collect();
-    Ok(json!({ "customers": customers, "orders": orders, "items": items, "tags": tags, "profiles": profiles }))
+    Ok(
+        json!({ "customers": customers, "orders": orders, "items": items, "tags": tags, "profiles": profiles }),
+    )
 }
 
 /// JSON of a scalar column value (enum backing values, foreign keys).

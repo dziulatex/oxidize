@@ -26,10 +26,18 @@ struct Args {
 
 fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let command = it.next().ok_or(USAGE)?;
-    let mut args = Args { command, input: PathBuf::new(), output: None, check: false, url: None };
+    let mut args = Args {
+        command,
+        input: PathBuf::new(),
+        output: None,
+        check: false,
+        url: None,
+    };
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-o" | "--output" => args.output = Some(it.next().ok_or("-o needs a directory")?.into()),
+            "-o" | "--output" => {
+                args.output = Some(it.next().ok_or("-o needs a directory")?.into())
+            }
             "--check" => args.check = true,
             "--database-url" => args.url = Some(it.next().ok_or("--database-url needs a value")?),
             "-h" | "--help" => return Err(USAGE.into()),
@@ -63,7 +71,10 @@ fn codegen_cmd(a: &Args) -> Result<(), String> {
             }
         }
         if !stale.is_empty() {
-            return Err(format!("generated entities are out of date: {}", stale.join(", ")));
+            return Err(format!(
+                "generated entities are out of date: {}",
+                stale.join(", ")
+            ));
         }
         println!("{} files up to date in {}", g.files.len(), out.display());
         return Ok(());
@@ -82,7 +93,9 @@ async fn schema_check_cmd(a: &Args) -> Result<(), String> {
         .ok_or("--database-url or DATABASE_URL is required")?;
     let db = Database::connect(&url).await.map_err(|e| e.to_string())?;
     let entities: Vec<_> = doc.entities.iter().collect();
-    let diffs = schema_check::compare_with_database(&entities, &db).await.map_err(|e| e.to_string())?;
+    let diffs = schema_check::compare_with_database(&entities, &db)
+        .await
+        .map_err(|e| e.to_string())?;
     for d in &diffs {
         println!("{d}");
     }
@@ -90,7 +103,11 @@ async fn schema_check_cmd(a: &Args) -> Result<(), String> {
     if errors > 0 {
         return Err(format!("{errors} schema error(s)"));
     }
-    println!("schema matches the Doctrine metadata ({} entities, {} warnings)", entities.len(), diffs.len());
+    println!(
+        "schema matches the Doctrine metadata ({} entities, {} warnings)",
+        entities.len(),
+        diffs.len()
+    );
     Ok(())
 }
 

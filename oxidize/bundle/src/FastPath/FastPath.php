@@ -32,12 +32,14 @@ final class FastPath
         $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
         $path = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), \PHP_URL_PATH) ?: '/');
         $kernel = $kernelFactory(); // constructed, not booted: only its cache dir is needed here
+        // Rust fast routes may use the shared store before the kernel boots.
+        \Oxidize\Bundle\OxidizeBundle::useProjectForSharedStore($kernel->getProjectDir());
         $match = self::match(FastRoutes::load($kernel->getCacheDir()), $method, $path);
         if (null === $match) {
             return false;
         }
 
-        $context = new FastContext($kernel);
+        $context = new FastContext($kernel, $match['name'], $match['is_granted']);
         try {
             if ([] !== $match['is_granted']) {
                 $denied = $context->authorize();
@@ -61,7 +63,7 @@ final class FastPath
      * compiled regex, HEAD allowed on GET routes, defaults for missing params.
      *
      * @param list<array{name: string, regex: string, methods: list<string>, handler: string, is_granted: list<string>, defaults: array<string, string>}> $table
-     * @return array{handler: string, is_granted: list<string>, params: array<string, string>}|null
+     * @return array{name: string, handler: string, is_granted: list<string>, params: array<string, string>}|null
      */
     public static function match(array $table, string $method, string $path): ?array
     {
@@ -81,7 +83,7 @@ final class FastPath
                 }
             }
 
-            return ['handler' => $route['handler'], 'is_granted' => $route['is_granted'], 'params' => $params];
+            return ['name' => $route['name'], 'handler' => $route['handler'], 'is_granted' => $route['is_granted'], 'params' => $params];
         }
 
         return null;

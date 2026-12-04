@@ -1,0 +1,103 @@
+#!/bin/sh
+# oxidize-build: builds the PHP extension crate in the current directory (/src in the
+# builder image) against this image's PHP, checks that PHP loads it, and optionally
+# copies it out. POSIX sh: the Alpine images have no bash.
+#
+#   oxidize-build [--out DIR] [--rootfs DIR] [--] [cargo build arguments...]
+#
+#   (no option)    cargo build --release; the .so stays in target/release/
+#   --out DIR      also copy each extension to DIR/<lib>-php<X.Y>-<nts|zts>-<arch>-<os>-<libc>.so
+#                  (one directory can collect builds for several PHP versions)
+#   --rootfs DIR   also lay it out as an overlay of the official php image:
+#                  DIR/<extension_dir>/<lib>.so and DIR/<PHP_INI_DIR>/conf.d/docker-php-ext-<module>.ini,
+#                  so `COPY --from=<stage> DIR/ /` installs and enables it in php:<X.Y>-fpm
+#
+# Every other argument goes to cargo (e.g. --locked, --features x, -p crate), in any order.
+set -eu
+
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { echo "oxidize-build: $*" >&2; exit 1; }
+
+OUT=
+ROOTFS=
+# Our options may come in any order among cargo's: every other argument is rotated to
+# the end of "$@", which then holds only cargo's arguments. After --, all go to cargo.
+n=$#
+while [ "$n" -gt 0 ]; do
+  a=$1; shift; n=$((n - 1))
+  case $a in
+    --out|--rootfs)
+      [ "$n" -gt 0 ] || die "$a needs a directory"
+      if [ "$a" = --out ]; then OUT=$1; else ROOTFS=$1; fi
+      shift; n=$((n - 1)) ;;
+    -h|--help) usage; exit 0 ;;
+    --) while [ "$n" -gt 0 ]; do set -- "$@" "$1"; shift; n=$((n - 1)); done ;;
+    *) set -- "$@" "$a" ;;
+  esac
+done
+[ -f Cargo.toml ] || die "no Cargo.toml in $(pwd): mount your extension crate at /src (-v \"\$PWD/rust:/src\")"
+
+PHP_MM=$(php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')
+TS=$(php -r 'echo PHP_ZTS ? "zts" : "nts";')
+API=$(php -r 'echo PHP_EXTENSION_DIR;' | sed 's|.*/||')
+case $(uname -m) in
+  x86_64|amd64) ARCH=x86_64 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+  *) ARCH=$(uname -m) ;;
+esac
+if ls /lib/ld-musl-* >/dev/null 2>&1; then LIBC=musl; else LIBC=glibc; fi
+echo "oxidize-build: PHP $(php -r 'echo PHP_VERSION;') $TS ($API), $ARCH-linux-$LIBC, $(rustc --version)"
+
+MSG=$(mktemp)
+trap 'rm -f "$MSG" "$MSG.base"' EXIT
+
+# ext-php-rs reruns its build script (the PHP bindings) only when PHP/PHP_CONFIG/PATH
+# change, not when the PHP behind them does: a target directory reused for another PHP
+# minor version, NTS/ZTS or libc would link stale bindings. Remember the PHP each target
+# directory was built for and rebuild the PHP-bound crates when it changes.
+cargo metadata --format-version 1 --no-deps "$@" > "$MSG" 2>/dev/null || cargo metadata --format-version 1 --no-deps > "$MSG"
+TARGET_DIR=$(php -r 'echo json_decode(file_get_contents($argv[1]), true)["target_directory"];' "$MSG")
+BUILD_ID="php$PHP_MM-$TS-$API-$ARCH-$LIBC"
+STAMP=$TARGET_DIR/release/.oxidize-php-build
+if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" != "$BUILD_ID" ]; then
+  echo "oxidize-build: $TARGET_DIR was built for $(cat "$STAMP"), rebuilding the PHP bindings for $BUILD_ID"
+  cargo clean --release -p ext-php-rs -p oxidize-php 2>/dev/null || cargo clean --release
+fi
+
+# cargo's JSON messages name the built cdylib files wherever the target directory is.
+cargo build --release --message-format=json-render-diagnostics "$@" > "$MSG"
+LIBS=$(php -r '
+  foreach (file($argv[1]) as $line) {
+    $m = json_decode($line, true);
+    if (($m["reason"] ?? "") !== "compiler-artifact" || !in_array("cdylib", $m["target"]["crate_types"] ?? [], true)) continue;
+    foreach ($m["filenames"] as $f) if (str_ends_with($f, ".so")) echo $f, "\n";
+  }' "$MSG")
+[ -n "$LIBS" ] || die "no cdylib was built: the crate needs [lib] crate-type = [\"cdylib\"]"
+mkdir -p "$TARGET_DIR/release" && echo "$BUILD_ID" > "$STAMP"
+
+# The module name is what loading the .so adds to get_loaded_extensions().
+MODULES='echo implode("\n", get_loaded_extensions()), "\n";'
+php -r "$MODULES" | sort > "$MSG.base"
+for lib in $LIBS; do
+  base=$(basename "$lib" .so)
+  loaded=$(php -d extension="$lib" -r "$MODULES" 2>&1) || die "PHP failed to start with $lib: $loaded"
+  case $loaded in *"Unable to "*|*Warning*) die "PHP did not load $lib: $(echo "$loaded" | grep -v '^[A-Za-z0-9_ +-]*$' | head -8)" ;; esac
+  module=$(echo "$loaded" | sort | comm -13 "$MSG.base" - | head -1)
+  [ -n "$module" ] || die "$lib loaded but added no PHP module (missing oxidize_php::extension!()?)"
+  echo "oxidize-build: built $lib (module $module)"
+  if [ -n "$OUT" ]; then
+    mkdir -p "$OUT"
+    dest="$OUT/$base-php$PHP_MM-$TS-$ARCH-linux-$LIBC.so"
+    cp "$lib" "$dest"
+    echo "oxidize-build: copied to $dest"
+  fi
+  if [ -n "$ROOTFS" ]; then
+    ext_dir=$(php-config --extension-dir)
+    # The official images scan $PHP_INI_DIR/conf.d (php-config --ini-dir elsewhere).
+    if [ -n "${PHP_INI_DIR:-}" ]; then ini_dir=$PHP_INI_DIR/conf.d; else ini_dir=$(php-config --ini-dir); fi
+    mkdir -p "$ROOTFS$ext_dir" "$ROOTFS$ini_dir"
+    cp "$lib" "$ROOTFS$ext_dir/$base.so"
+    echo "extension=$base.so" > "$ROOTFS$ini_dir/docker-php-ext-$module.ini"
+    echo "oxidize-build: installed under $ROOTFS: $ext_dir/$base.so, $ini_dir/docker-php-ext-$module.ini"
+  fi
+done

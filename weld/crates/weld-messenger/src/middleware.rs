@@ -98,7 +98,13 @@ impl Middleware for SendMessageMiddleware {
         }
         match sync_alias {
             // Symfony's SyncTransport dispatches again with a ReceivedStamp
-            Some(alias) => stack.next(envelope.with(ReceivedStamp { transport_name: alias })).await,
+            Some(alias) => {
+                stack
+                    .next(envelope.with(ReceivedStamp {
+                        transport_name: alias,
+                    }))
+                    .await
+            }
             None => Ok(envelope),
         }
     }

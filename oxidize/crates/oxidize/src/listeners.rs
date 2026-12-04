@@ -55,23 +55,39 @@ fn find(name: &str) -> Result<&'static Listener, String> {
 }
 
 fn guard<R>(name: &str, f: impl FnOnce() -> R) -> Result<R, String> {
-    catch_unwind(AssertUnwindSafe(f))
-        .map_err(|p| format!("Rust listener \"{name}\" panicked: {}", crate::registry::panic_message(p.as_ref())))
+    catch_unwind(AssertUnwindSafe(f)).map_err(|p| {
+        format!(
+            "Rust listener \"{name}\" panicked: {}",
+            crate::registry::panic_message(p.as_ref())
+        )
+    })
 }
 
 /// Runs a `kernel.request` listener.
-pub fn on_request(name: &str, req: &Request, backend: &dyn ServiceBackend) -> Result<Option<Response>, String> {
+pub fn on_request(
+    name: &str,
+    req: &Request,
+    backend: &dyn ServiceBackend,
+) -> Result<Option<Response>, String> {
     let ListenerFn::Request(f) = find(name)?.handler else {
-        return Err(format!("Rust listener \"{name}\" does not listen to kernel.request"));
+        return Err(format!(
+            "Rust listener \"{name}\" does not listen to kernel.request"
+        ));
     };
     let ctx = Ctx::new(backend);
     guard(name, || f(req, &ctx))
 }
 
 /// Runs a `kernel.response` listener and returns the (possibly modified) response.
-pub fn on_response(name: &str, event: ResponseEvent, backend: &dyn ServiceBackend) -> Result<Response, String> {
+pub fn on_response(
+    name: &str,
+    event: ResponseEvent,
+    backend: &dyn ServiceBackend,
+) -> Result<Response, String> {
     let ListenerFn::Response(f) = find(name)?.handler else {
-        return Err(format!("Rust listener \"{name}\" does not listen to kernel.response"));
+        return Err(format!(
+            "Rust listener \"{name}\" does not listen to kernel.response"
+        ));
     };
     let ctx = Ctx::new(backend);
     let mut event = event;
@@ -86,7 +102,9 @@ pub fn on_event(
     backend: &dyn ServiceBackend,
 ) -> Result<Option<serde_json::Value>, String> {
     let ListenerFn::Event(f) = find(name)?.handler else {
-        return Err(format!("Rust listener \"{name}\" does not listen to a PHP event class"));
+        return Err(format!(
+            "Rust listener \"{name}\" does not listen to a PHP event class"
+        ));
     };
     let ctx = Ctx::new(backend);
     guard(name, || f(payload, &ctx))?
@@ -109,7 +127,9 @@ impl<T: serde::Serialize> IntoEventResult for Option<T> {
     fn into_event_result(self) -> Result<Option<serde_json::Value>, String> {
         match self {
             None => Ok(None),
-            Some(v) => serde_json::to_value(v).map(Some).map_err(|e| format!("listener changes encoding failed: {e}")),
+            Some(v) => serde_json::to_value(v)
+                .map(Some)
+                .map_err(|e| format!("listener changes encoding failed: {e}")),
         }
     }
 }

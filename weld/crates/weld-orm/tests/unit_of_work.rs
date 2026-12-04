@@ -19,7 +19,10 @@ async fn persist_flush_find_and_identity_map() {
     let id = o.id();
     assert!(matches!(id, Value::Int(_)));
     let again = em.find::<Order>(id.clone()).await.unwrap().unwrap();
-    assert!(Handle::ptr_eq(&o, &again), "identity map returns the same instance");
+    assert!(
+        Handle::ptr_eq(&o, &again),
+        "identity map returns the same instance"
+    );
 
     let em2 = weld_orm::EntityManager::new(em.database().clone());
     let fresh = em2.find::<Order>(id).await.unwrap().unwrap();
@@ -27,7 +30,10 @@ async fn persist_flush_find_and_identity_map() {
     let f = fresh.read();
     assert_eq!(f.total, Decimal::new(1999, 2));
     assert_eq!(f.customer.id(), c.id());
-    assert!(f.customer.get().is_none(), "no lazy loading: only the foreign key");
+    assert!(
+        f.customer.get().is_none(),
+        "no lazy loading: only the foreign key"
+    );
     assert!(!f.items.is_loaded());
 }
 
@@ -58,31 +64,67 @@ async fn updates_only_changed_rows_and_runs_pre_update() {
 async fn eager_loading_all_association_kinds() {
     let em = sqlite().await;
     let c = em.create(customer("c@example.com")).unwrap();
-    em.create(Profile { customer: Ref::new(&c), birthday: None, external_id: Some(uuid::Uuid::nil()), ..Default::default() }).unwrap();
-    let t1 = em.create(Tag { name: "red".into(), ..Default::default() }).unwrap();
-    let t2 = em.create(Tag { name: "blue".into(), ..Default::default() }).unwrap();
+    em.create(Profile {
+        customer: Ref::new(&c),
+        birthday: None,
+        external_id: Some(uuid::Uuid::nil()),
+        ..Default::default()
+    })
+    .unwrap();
+    let t1 = em
+        .create(Tag {
+            name: "red".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let t2 = em
+        .create(Tag {
+            name: "blue".into(),
+            ..Default::default()
+        })
+        .unwrap();
     let o = em.create(order("N2", &c)).unwrap();
     o.write().tags.add(&t1);
     o.write().tags.add(&t2);
     for (p, q) in [("pen", 2), ("ink", 1)] {
-        em.create(OrderItem { order: Ref::new(&o), product: p.into(), quantity: q, stock_ref: 9_000_000_000, ..Default::default() }).unwrap();
+        em.create(OrderItem {
+            order: Ref::new(&o),
+            product: p.into(),
+            quantity: q,
+            stock_ref: 9_000_000_000,
+            ..Default::default()
+        })
+        .unwrap();
     }
     em.flush().await.unwrap();
     assert!(matches!(t1.id(), Value::Uuid(_)), "uuid generated");
 
     let em2 = weld_orm::EntityManager::new(em.database().clone());
-    let orders = em2.query::<Order>().with("customer.profile").with("items").with("tags").get_result().await.unwrap();
+    let orders = em2
+        .query::<Order>()
+        .with("customer.profile")
+        .with("items")
+        .with("tags")
+        .get_result()
+        .await
+        .unwrap();
     assert_eq!(orders.len(), 1);
     {
         let o2 = orders[0].read();
         let cust = o2.customer.get().expect("customer loaded").read();
         assert_eq!(cust.email, "c@example.com");
         assert_eq!(cust.address.city, "Kraków");
-        assert!(cust.profile.get().is_some(), "nested inverse one-to-one loaded");
+        assert!(
+            cust.profile.get().is_some(),
+            "nested inverse one-to-one loaded"
+        );
         let mut products: Vec<String> = o2.items.iter().map(|i| i.read().product.clone()).collect();
         products.sort();
         assert_eq!(products, vec!["ink", "pen"]);
-        assert_eq!(o2.items.iter().next().unwrap().read().stock_ref, 9_000_000_000);
+        assert_eq!(
+            o2.items.iter().next().unwrap().read().stock_ref,
+            9_000_000_000
+        );
         assert_eq!(o2.tags.len(), 2);
     }
 
@@ -100,8 +142,18 @@ async fn eager_loading_all_association_kinds() {
 async fn many_to_many_changes_are_diffed() {
     let em = sqlite().await;
     let c = em.create(customer("d@example.com")).unwrap();
-    let t1 = em.create(Tag { name: "a".into(), ..Default::default() }).unwrap();
-    let t2 = em.create(Tag { name: "b".into(), ..Default::default() }).unwrap();
+    let t1 = em
+        .create(Tag {
+            name: "a".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let t2 = em
+        .create(Tag {
+            name: "b".into(),
+            ..Default::default()
+        })
+        .unwrap();
     let o = em.create(order("N3", &c)).unwrap();
     o.write().tags.add(&t1);
     em.flush().await.unwrap();
@@ -110,8 +162,18 @@ async fn many_to_many_changes_are_diffed() {
     em.flush().await.unwrap();
 
     let em2 = weld_orm::EntityManager::new(em.database().clone());
-    let o2 = em2.query::<Order>().with("tags").get_single_result().await.unwrap();
-    let names: Vec<String> = o2.read().tags.iter().map(|t| t.read().name.clone()).collect();
+    let o2 = em2
+        .query::<Order>()
+        .with("tags")
+        .get_single_result()
+        .await
+        .unwrap();
+    let names: Vec<String> = o2
+        .read()
+        .tags
+        .iter()
+        .map(|t| t.read().name.clone())
+        .collect();
     assert_eq!(names, vec!["b"]);
     // An unloaded owning collection must not be mutated.
     let em3 = weld_orm::EntityManager::new(em.database().clone());
@@ -126,10 +188,22 @@ async fn many_to_many_changes_are_diffed() {
 async fn remove_deletes_children_first_and_join_rows() {
     let em = sqlite().await;
     let c = em.create(customer("e@example.com")).unwrap();
-    let t = em.create(Tag { name: "z".into(), ..Default::default() }).unwrap();
+    let t = em
+        .create(Tag {
+            name: "z".into(),
+            ..Default::default()
+        })
+        .unwrap();
     let o = em.create(order("N4", &c)).unwrap();
     o.write().tags.add(&t);
-    let item = em.create(OrderItem { order: Ref::new(&o), product: "p".into(), quantity: 1, ..Default::default() }).unwrap();
+    let item = em
+        .create(OrderItem {
+            order: Ref::new(&o),
+            product: "p".into(),
+            quantity: 1,
+            ..Default::default()
+        })
+        .unwrap();
     em.flush().await.unwrap();
     // Parent removed first, child second: deletes are reordered by foreign keys.
     em.remove(&o).unwrap();
@@ -137,9 +211,21 @@ async fn remove_deletes_children_first_and_join_rows() {
     em.flush().await.unwrap();
     assert!(!em.contains(&o));
     let em2 = weld_orm::EntityManager::new(em.database().clone());
-    assert_eq!(em2.repository::<Order>().count(criteria! {}).await.unwrap(), 0);
-    assert_eq!(em2.repository::<OrderItem>().count(criteria! {}).await.unwrap(), 0);
-    assert_eq!(em2.repository::<Tag>().count(criteria! {}).await.unwrap(), 1);
+    assert_eq!(
+        em2.repository::<Order>().count(criteria! {}).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        em2.repository::<OrderItem>()
+            .count(criteria! {})
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        em2.repository::<Tag>().count(criteria! {}).await.unwrap(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -161,7 +247,13 @@ async fn failed_flush_rolls_back_and_resets_ids() {
     em.remove(&b).unwrap();
     em.flush().await.unwrap();
     let em2 = weld_orm::EntityManager::new(em.database().clone());
-    assert_eq!(em2.repository::<Customer>().count(criteria! {}).await.unwrap(), 1);
+    assert_eq!(
+        em2.repository::<Customer>()
+            .count(criteria! {})
+            .await
+            .unwrap(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -190,9 +282,18 @@ async fn explicit_transactions() {
 #[tokio::test]
 async fn self_reference_cycle_is_deferred() {
     let em = sqlite().await;
-    let root = em.create(Category { name: "root".into(), ..Default::default() }).unwrap();
+    let root = em
+        .create(Category {
+            name: "root".into(),
+            ..Default::default()
+        })
+        .unwrap();
     root.write().parent = Ref::new(&root);
-    let child = Handle::new(Category { name: "child".into(), parent: Ref::new(&root), ..Default::default() });
+    let child = Handle::new(Category {
+        name: "child".into(),
+        parent: Ref::new(&root),
+        ..Default::default()
+    });
     em.persist(&child).unwrap();
     em.flush().await.unwrap();
     let em2 = weld_orm::EntityManager::new(em.database().clone());
@@ -222,14 +323,42 @@ async fn query_builder_joins_filters_and_counts() {
     let r = q.get_result().await.unwrap();
     assert_eq!(r.len(), 1);
     assert_eq!(r[0].read().number, "B");
-    assert_eq!(em.query::<Order>().filter(f.note.is_null()).count().await.unwrap(), 3);
-    let by_customer = em.repository::<Order>().find_by(criteria! { "customer" => c2.id() }, &[], None, None).await;
+    assert_eq!(
+        em.query::<Order>()
+            .filter(f.note.is_null())
+            .count()
+            .await
+            .unwrap(),
+        3
+    );
+    let by_customer = em
+        .repository::<Order>()
+        .find_by(criteria! { "customer" => c2.id() }, &[], None, None)
+        .await;
     assert_eq!(by_customer.unwrap().len(), 1);
-    let none = em.repository::<Order>().find_one_by(criteria! { "number" => "nope" }).await.unwrap();
+    let none = em
+        .repository::<Order>()
+        .find_one_by(criteria! { "number" => "nope" })
+        .await
+        .unwrap();
     assert!(none.is_none());
-    let joined = em.query::<Customer>().join(cf.orders).filter(f.number.is_in(["A".to_string(), "B".to_string()])).get_result().await.unwrap();
-    assert_eq!(joined.len(), 1, "rows repeated by the to-many join are deduplicated");
-    assert!(em.repository::<Order>().find_by(criteria! { "unknown" => 1 }, &[], None, None).await.is_err());
+    let joined = em
+        .query::<Customer>()
+        .join(cf.orders)
+        .filter(f.number.is_in(["A".to_string(), "B".to_string()]))
+        .get_result()
+        .await
+        .unwrap();
+    assert_eq!(
+        joined.len(),
+        1,
+        "rows repeated by the to-many join are deduplicated"
+    );
+    assert!(em
+        .repository::<Order>()
+        .find_by(criteria! { "unknown" => 1 }, &[], None, None)
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -248,6 +377,14 @@ async fn get_reference_and_detach() {
     o.write().number = "changed".into();
     em2.flush().await.unwrap();
     let em3 = weld_orm::EntityManager::new(em.database().clone());
-    assert_eq!(em3.find::<Order>(o.id()).await.unwrap().unwrap().read().number, "R1");
+    assert_eq!(
+        em3.find::<Order>(o.id())
+            .await
+            .unwrap()
+            .unwrap()
+            .read()
+            .number,
+        "R1"
+    );
     let _ = Collection::<Tag>::new();
 }

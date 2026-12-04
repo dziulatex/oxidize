@@ -22,14 +22,27 @@ pub(super) fn connect_lazy(url: &str) -> Result<Pool> {
         let opts = if path.is_empty() || path == "/:memory:" || path == ":memory:" {
             SqliteConnectOptions::new().in_memory(true)
         } else {
-            SqliteConnectOptions::new().filename(path).create_if_missing(true)
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
         }
         .busy_timeout(Duration::from_secs(30));
         // one writer at a time anyway; a small pool keeps in-memory databases shared
-        let max = if path.contains(":memory:") || path.is_empty() { 1 } else { 4 };
-        return Ok(Pool::Sqlite(SqlitePoolOptions::new().max_connections(max).connect_lazy_with(opts)));
+        let max = if path.contains(":memory:") || path.is_empty() {
+            1
+        } else {
+            4
+        };
+        return Ok(Pool::Sqlite(
+            SqlitePoolOptions::new()
+                .max_connections(max)
+                .connect_lazy_with(opts),
+        ));
     }
-    if url.starts_with("postgres://") || url.starts_with("postgresql://") || url.starts_with("pgsql://") {
+    if url.starts_with("postgres://")
+        || url.starts_with("postgresql://")
+        || url.starts_with("pgsql://")
+    {
         let url = url.replacen("pgsql://", "postgres://", 1);
         let mut parsed = url::Url::parse(&url).map_err(MessengerError::config)?;
         // DBAL-only parameters
@@ -43,7 +56,11 @@ pub(super) fn connect_lazy(url: &str) -> Result<Pool> {
             parsed.query_pairs_mut().extend_pairs(kept);
         }
         let opts: PgConnectOptions = parsed.as_str().parse().map_err(MessengerError::config)?;
-        return Ok(Pool::Postgres(PgPoolOptions::new().max_connections(4).connect_lazy_with(opts)));
+        return Ok(Pool::Postgres(
+            PgPoolOptions::new()
+                .max_connections(4)
+                .connect_lazy_with(opts),
+        ));
     }
     Err(MessengerError::config(format!(
         "unsupported Doctrine connection URL \"{}\" (expected sqlite: or postgresql:)",
@@ -77,7 +94,10 @@ pub(super) fn fmt(t: NaiveDateTime) -> String {
 /// The index name DBAL generates: `IDX_` + crc32 of the table and column names, in hex.
 pub fn index_name(table: &str) -> String {
     let parts = [table, "queue_name", "available_at", "delivered_at", "id"];
-    let hash: String = parts.iter().map(|p| format!("{:x}", crc32(p.as_bytes()))).collect();
+    let hash: String = parts
+        .iter()
+        .map(|p| format!("{:x}", crc32(p.as_bytes())))
+        .collect();
     let mut name = format!("IDX_{hash}").to_uppercase();
     name.truncate(63);
     name
@@ -88,7 +108,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         crc ^= b as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -104,7 +128,10 @@ mod tests {
 
     #[test]
     fn index_name_matches_dbal() {
-        assert_eq!(index_name("messenger_messages"), "IDX_75EA56E0FB7336F0E3BD61CE16BA31DBBF396750");
+        assert_eq!(
+            index_name("messenger_messages"),
+            "IDX_75EA56E0FB7336F0E3BD61CE16BA31DBBF396750"
+        );
     }
 
     #[test]
@@ -113,7 +140,10 @@ mod tests {
         assert_eq!(available_at(now, 0), at("2026-12-03 10:00:00"));
         assert_eq!(available_at(now, 1500), at("2026-12-03 10:00:02"));
         assert_eq!(available_at(now, 750), at("2026-12-03 10:00:01"));
-        assert_eq!(available_at(at("2026-12-03 10:00:00"), 2000), at("2026-12-03 10:00:02"));
+        assert_eq!(
+            available_at(at("2026-12-03 10:00:00"), 2000),
+            at("2026-12-03 10:00:02")
+        );
         assert_eq!(available_at(now, -2000), at("2026-12-03 09:59:58"));
     }
 }

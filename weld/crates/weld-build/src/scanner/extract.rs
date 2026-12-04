@@ -4,7 +4,7 @@ use super::args;
 use super::attrs::{self, find_attr, service_options, AttrArgs, ServiceOptions};
 use super::resolve::ModuleScope;
 use super::ScanResult;
-use crate::definition::{Argument, Call, Tag, TraitImpl, TypeRef};
+use crate::definition::{generics, Argument, Call, Tag, TraitImpl, TypeRef};
 use crate::error::BuildError;
 
 /// A struct carrying Weld attributes (`#[service]`, `#[tag]`, ...).
@@ -199,8 +199,23 @@ fn analyse_impl(
                 },
             },
         };
+        // Generic arguments are resolved through this module's imports; impl type
+        // parameters used as arguments (`impl<E> Listener<E> for X`) match any argument.
+        let params: Vec<String> = imp
+            .generics
+            .type_params()
+            .map(|p| p.ident.to_string())
+            .collect();
+        let trait_path = generics::wildcard_params(&args::path_text(scope, trait_path), &params);
+        if alias.is_some() && generics::is_pattern(&trait_path) {
+            let m = format!(
+                "#[as_alias] cannot be put on an impl that is generic over the trait's \
+                 type arguments (\"{trait_path}\"); alias a concrete instantiation instead"
+            );
+            return errors.push(config(&path, m));
+        }
         out.trait_impls.push(TraitImpl {
-            trait_path: scope.resolve(trait_path).join("::"),
+            trait_path,
             type_path: path,
             alias,
         });

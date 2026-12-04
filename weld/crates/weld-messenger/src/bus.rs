@@ -44,7 +44,11 @@ impl MessageBus {
     /// ```ignore
     /// bus.dispatch(OrderPlaced { .. }, vec![DelayStamp::new(5_000).into()]).await?;
     /// ```
-    pub async fn dispatch(&self, message: impl Into<Envelope>, stamps: Vec<StampBox>) -> Result<Envelope> {
+    pub async fn dispatch(
+        &self,
+        message: impl Into<Envelope>,
+        stamps: Vec<StampBox>,
+    ) -> Result<Envelope> {
         let envelope = message.into().with_all(stamps);
         Stack::new(&self.middleware).next(envelope).await
     }
@@ -89,14 +93,18 @@ impl Messenger {
     }
 
     /// Dispatches on the default bus.
-    pub async fn dispatch(&self, message: impl Into<Envelope>, stamps: Vec<StampBox>) -> Result<Envelope> {
+    pub async fn dispatch(
+        &self,
+        message: impl Into<Envelope>,
+        stamps: Vec<StampBox>,
+    ) -> Result<Envelope> {
         self.bus().dispatch(message, stamps).await
     }
 
     pub fn transport(&self, name: &str) -> Result<&SharedTransport> {
-        self.transports
-            .get(name)
-            .ok_or_else(|| MessengerError::config(format!("The receiver \"{name}\" does not exist.")))
+        self.transports.get(name).ok_or_else(|| {
+            MessengerError::config(format!("The receiver \"{name}\" does not exist."))
+        })
     }
 
     pub fn transport_names(&self) -> impl Iterator<Item = &str> {
@@ -195,7 +203,12 @@ impl MessengerBuilder {
     }
 
     /// Like [`transport_dsn`](Self::transport_dsn) with `options:`.
-    pub fn transport_dsn_with(mut self, name: &str, dsn: &str, options: BTreeMap<String, String>) -> Self {
+    pub fn transport_dsn_with(
+        mut self,
+        name: &str,
+        dsn: &str,
+        options: BTreeMap<String, String>,
+    ) -> Self {
         self.dsns.push((name.into(), dsn.into(), options));
         self
     }
@@ -208,12 +221,19 @@ impl MessengerBuilder {
     }
 
     /// `routing: 'App\Message\X': [transports]` (also `App\Message\*` and `*`).
-    pub fn route<I: IntoIterator<Item = S>, S: Into<String>>(mut self, class: &str, transports: I) -> Self {
+    pub fn route<I: IntoIterator<Item = S>, S: Into<String>>(
+        mut self,
+        class: &str,
+        transports: I,
+    ) -> Self {
         self.routing.route(class, transports);
         self
     }
 
-    pub fn route_type<M: Message, I: IntoIterator<Item = S>, S: Into<String>>(mut self, transports: I) -> Self {
+    pub fn route_type<M: Message, I: IntoIterator<Item = S>, S: Into<String>>(
+        mut self,
+        transports: I,
+    ) -> Self {
         self.routing.route_type::<M, _, _>(transports);
         self
     }
@@ -266,8 +286,13 @@ impl MessengerBuilder {
 
     /// `transports: name: { retry_strategy: ... }`. Every other transport gets Symfony's
     /// default (3 retries, 1 s, ×2, 10 % jitter).
-    pub fn retry_strategy(mut self, transport: &str, strategy: impl RetryStrategy + 'static) -> Self {
-        self.retry.insert(transport.into(), Some(Arc::new(strategy)));
+    pub fn retry_strategy(
+        mut self,
+        transport: &str,
+        strategy: impl RetryStrategy + 'static,
+    ) -> Self {
+        self.retry
+            .insert(transport.into(), Some(Arc::new(strategy)));
         self
     }
 
@@ -285,18 +310,27 @@ impl MessengerBuilder {
 
     /// `transports: name: { failure_transport: ... }`.
     pub fn failure_transport_for(mut self, transport: &str, failure: &str) -> Self {
-        self.failure_per_transport.insert(transport.into(), failure.into());
+        self.failure_per_transport
+            .insert(transport.into(), failure.into());
         self
     }
 
     pub fn build(mut self) -> Result<Messenger> {
-        let registry = self.registry.take().unwrap_or_else(|| MessageRegistry::global().clone());
+        let registry = self
+            .registry
+            .take()
+            .unwrap_or_else(|| MessageRegistry::global().clone());
         let serializer = self
             .serializer
             .take()
             .unwrap_or_else(|| Arc::new(SymfonySerializer::new(registry)));
         for (name, dsn, options) in std::mem::take(&mut self.dsns) {
-            let t = crate::transport::dsn_factory::create(&dsn, &options, &serializer, &self.connections)?;
+            let t = crate::transport::dsn_factory::create(
+                &dsn,
+                &options,
+                &serializer,
+                &self.connections,
+            )?;
             self.transports.insert(name, t);
         }
         if !self.buses.contains_key(&self.default_bus) {
@@ -346,7 +380,10 @@ impl MessengerBuilder {
                 }
                 Some(None) => {}
                 None => {
-                    retry.insert(name.clone(), Arc::new(MultiplierRetryStrategy::default()) as Arc<dyn RetryStrategy>);
+                    retry.insert(
+                        name.clone(),
+                        Arc::new(MultiplierRetryStrategy::default()) as Arc<dyn RetryStrategy>,
+                    );
                 }
             }
         }
@@ -358,7 +395,9 @@ impl MessengerBuilder {
                 .or(self.failure_transport.as_ref());
             if let Some(f) = target {
                 if !transports.contains_key(f) {
-                    return Err(MessengerError::config(format!("The failure transport \"{f}\" does not exist.")));
+                    return Err(MessengerError::config(format!(
+                        "The failure transport \"{f}\" does not exist."
+                    )));
                 }
                 if f != name {
                     failure_transports.insert(name.clone(), f.clone());

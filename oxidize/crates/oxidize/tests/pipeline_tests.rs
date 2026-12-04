@@ -26,14 +26,32 @@ fn path_matching() {
     assert!(match_path("/a/{x}", "/a/b/c").is_none());
     assert!(match_path("/a/b", "/a/c").is_none());
     assert!(match_path("/", "/").is_some());
-    assert_eq!(match_path("/a/{x}", "/a/100%").unwrap()["x"], "100%", "bad escapes stay literal");
+    assert_eq!(
+        match_path("/a/{x}", "/a/100%").unwrap()["x"],
+        "100%",
+        "bad escapes stay literal"
+    );
 }
 
 #[test]
 fn only_fast_routes_most_specific_first_and_methods() {
     assert_eq!(match_fast("GET", "/f/items/7").unwrap().0.name, "fast_item");
-    assert_eq!(match_fast("GET", "/f/items/special").unwrap().0.name, "fast_special", "literal beats placeholder");
-    assert_eq!(match_fast("HEAD", "/f/items/7").unwrap().0.name, "fast_item", "HEAD allowed for GET routes");
-    assert!(match_fast("POST", "/f/items/7").is_none(), "method not allowed: falls back to Symfony");
-    assert!(match_fast("GET", "/f/slow/1").is_none(), "routes without `fast` never match");
+    assert_eq!(
+        match_fast("GET", "/f/items/special").unwrap().0.name,
+        "fast_special",
+        "literal beats placeholder"
+    );
+    assert_eq!(
+        match_fast("HEAD", "/f/items/7").unwrap().0.name,
+        "fast_item",
+        "HEAD allowed for GET routes"
+    );
+    assert!(
+        match_fast("POST", "/f/items/7").is_none(),
+        "method not allowed: falls back to Symfony"
+    );
+    assert!(
+        match_fast("GET", "/f/slow/1").is_none(),
+        "routes without `fast` never match"
+    );
 }

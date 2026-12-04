@@ -44,6 +44,8 @@ final class RustRouteLoader extends Loader
                 '_oxidize_handler' => $r['name'],
                 '_oxidize_is_granted' => $r['is_granted'],
                 '_oxidize_fast' => (bool) ($r['fast'] ?? false),
+                // RequestPacker passes `_`-prefixed placeholders ({_locale}) to Rust, as mode B does.
+                '_oxidize_path' => $r['path'],
             ]);
             $route->setMethods($r['methods']);
             $collection->add($r['name'], $route);

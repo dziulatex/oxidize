@@ -32,7 +32,11 @@ pub trait SlowGreeter: Send + Sync {
 }
 
 #[route("/rust/greet-slow/{name}/{ms}", methods = ["GET"], name = "rust_greet_slow")]
-fn greet_slow(name: String, ms: u32, #[inject] greeter: SlowGreeterService) -> Result<Json<serde_json::Value>, HttpError> {
+fn greet_slow(
+    name: String,
+    ms: u32,
+    #[inject] greeter: SlowGreeterService,
+) -> Result<Json<serde_json::Value>, HttpError> {
     let text = greeter.greet(&name, ms.min(5_000))?;
     Ok(Json(serde_json::json!({ "text": text, "name": name })))
 }
@@ -40,7 +44,8 @@ fn greet_slow(name: String, ms: u32, #[inject] greeter: SlowGreeterService) -> R
 /// Calling PHP from a thread Rust spawned must be refused (not crash), whatever the runtime.
 #[route("/rust/php-from-thread", methods = ["GET"], name = "rust_php_from_thread")]
 fn php_from_thread(#[inject] greeter: crate::handlers::GreeterService) -> Json<serde_json::Value> {
-    let from_thread = std::thread::scope(|s| s.spawn(|| greeter.greet("thread")).join().expect("thread"));
+    let from_thread =
+        std::thread::scope(|s| s.spawn(|| greeter.greet("thread")).join().expect("thread"));
     let from_php_thread = greeter.greet("main");
     Json(serde_json::json!({
         "from_thread": from_thread.map_err(|e| e.to_string()),
@@ -82,14 +87,20 @@ fn runtime_job(job: RuntimeJob, ctx: &Ctx) -> Result<serde_json::Value, HandlerE
     match job.mode.as_str() {
         "panic" => panic!("deliberate panic in job {}", job.id),
         "fail" => return Err(HandlerError::new(format!("job {} always fails", job.id))),
-        "fail-twice" if attempt < 3 => return Err(HandlerError::new(format!("job {} attempt {attempt} fails", job.id))),
+        "fail-twice" if attempt < 3 => {
+            return Err(HandlerError::new(format!(
+                "job {} attempt {attempt} fails",
+                job.id
+            )))
+        }
         _ => {}
     }
     let result = serde_json::json!({ "digest": job_digest(job.payload), "attempt": attempt });
     store.save(job.id, result.clone(), std::process::id())?;
     // Read back by the web process (GET /php/jobs): one named shared segment for
     // both containers when they share an IPC namespace (tests/messenger_e2e.sh).
-    oxidize::shared::increment("runtimes:jobs-handled", 1).map_err(|e| HandlerError::new(e.to_string()))?;
+    oxidize::shared::increment("runtimes:jobs-handled", 1)
+        .map_err(|e| HandlerError::new(e.to_string()))?;
     Ok(result)
 }
 
@@ -109,9 +120,16 @@ fn runtime_tick(_tick: RuntimeTick, ctx: &Ctx) -> Result<u32, HandlerError> {
 /// call and the second read may see *its* user (tests/swoole_e2e.sh).
 #[route("/rust/whoami-slow/{ms}", methods = ["GET"], name = "rust_whoami_slow")]
 #[is_granted("ROLE_USER")]
-fn whoami_slow(ms: u32, req: Request, ctx: &Ctx, #[inject] greeter: SlowGreeterService) -> Result<Json<serde_json::Value>, HttpError> {
+fn whoami_slow(
+    ms: u32,
+    req: Request,
+    ctx: &Ctx,
+    #[inject] greeter: SlowGreeterService,
+) -> Result<Json<serde_json::Value>, HttpError> {
     let before = ctx.current_user()?.map(|u| u.identifier);
     greeter.greet("x", ms.min(5_000))?;
     let after = ctx.current_user()?.map(|u| u.identifier);
-    Ok(Json(serde_json::json!({ "request_user": req.user.map(|u| u.identifier), "before": before, "after": after })))
+    Ok(Json(
+        serde_json::json!({ "request_user": req.user.map(|u| u.identifier), "before": before, "after": after }),
+    ))
 }

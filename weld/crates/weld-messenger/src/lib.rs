@@ -73,7 +73,9 @@ pub mod worker;
 pub use bus::{MessageBus, Messenger, MessengerBuilder, DEFAULT_BUS};
 pub use envelope::Envelope;
 pub use error::{HandlerError, HandlerFailure, MessengerError, RetryHint};
-pub use handler::{HandlerDescriptor, HandlerProvider, HandlersLocator, IntoHandlerResult, HANDLER_TAG};
+pub use handler::{
+    HandlerDescriptor, HandlerProvider, HandlersLocator, IntoHandlerResult, HANDLER_TAG,
+};
 pub use message::{AnyMessage, Message, MessageRegistry};
 pub use middleware::{Middleware, Stack};
 pub use retry::{MultiplierRetryStrategy, RetryStrategy};
@@ -98,8 +100,8 @@ pub mod prelude {
 /// Used by the macros; not public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use inventory;
-    pub use serde_json;
     pub use crate::handler::{erase, BoxFuture, HandlerRegistration};
     pub use crate::message::{decode_as, MessageType};
+    pub use inventory;
+    pub use serde_json;
 }

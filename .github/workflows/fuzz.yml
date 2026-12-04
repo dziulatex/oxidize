@@ -1,0 +1,39 @@
+name: Fuzz
+
+# Weekly, and on demand: every cargo-fuzz target for a few minutes. Not part of
+# the per-push CI (nightly toolchain, long runs). A crash fails the job and the
+# artifact is uploaded; reproduce with `make oxidize-fuzz FUZZ_TARGETS=<target>`.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: '300'
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [request_path, router, scope_frames, fastcgi_records, shared_segment, tree_de, tree_ser]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxidize/fuzz
+      - name: Run
+        working-directory: oxidize
+        run: sh fuzz/run.sh "${{ github.event.inputs.seconds || '300' }}" "${{ matrix.target }}"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: oxidize/fuzz/artifacts/

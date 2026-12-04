@@ -1,0 +1,132 @@
+# On a v* tag: test the extension builder, push its images to
+# ghcr.io/<owner>/oxidize-builder (linux/amd64 + linux/arm64) and create the GitHub
+# release with the image digests and their SHA256SUMS.
+#
+# What is released: only the builder images. Every app compiles its own extension (its
+# Rust code lives in the crate), mode B's server is a library linked into the app's own
+# binary, and the demo extension and oxidize-demo-server serve only the demo app, so no
+# .so or server binary is attached. Apps build their extension with the images or with
+# the composite action .github/actions/build-extension (used by tag, e.g. @v0.1.0).
+#
+# Tags per target T (8.4, 8.4-zts, 8.4-alpine, 8.4-bookworm, ...):
+#   <version>-phpT (immutable, e.g. 0.1.0-php8.4) and phpT (latest release).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  # Every target pushed below; the test job builds and checks the same list on amd64.
+  TARGETS: 8.2 8.3 8.4 8.2-zts 8.3-zts 8.4-zts 8.2-alpine 8.3-alpine 8.4-alpine 8.2-bookworm 8.3-bookworm 8.4-bookworm
+
+jobs:
+  test:
+    name: Builder images build and load the starter crate (amd64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: oxidize/tests/builder_e2e.sh on every released target
+        run: BUILDER_TARGETS="$TARGETS" make oxidize-builder-test
+
+  images:
+    name: Push oxidize-builder:php${{ matrix.target }}
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        target: ['8.2', '8.3', '8.4', 8.2-zts, 8.3-zts, 8.4-zts, 8.2-alpine, 8.3-alpine, 8.4-alpine, 8.2-bookworm, 8.3-bookworm, 8.4-bookworm]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name, tags and build arguments
+        id: meta
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          version=${GITHUB_REF_NAME#v}
+          repo=ghcr.io/$owner/oxidize-builder
+          flavour=cli; os=
+          case $TARGET in *zts*) flavour=zts ;; esac
+          case $TARGET in *alpine*) os=-alpine ;; *bookworm*) os=-bookworm ;; esac
+          {
+            echo "repo=$repo"
+            echo "tags=$repo:$version-php$TARGET,$repo:php$TARGET"
+            echo "php=${TARGET%%-*}"
+            echo "flavour=$flavour"
+            echo "os=$os"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push (linux/amd64, linux/arm64)
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/builder.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            PHP_VERSION=${{ steps.meta.outputs.php }}
+            PHP_FLAVOUR=${{ steps.meta.outputs.flavour }}
+            PHP_OS=${{ steps.meta.outputs.os }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.description=Oxidize extension builder (PHP ${{ matrix.target }})
+          push: true
+      - name: Record the digest
+        env:
+          TARGET: ${{ matrix.target }}
+          REPO: ${{ steps.meta.outputs.repo }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p digests
+          echo "$REPO:${GITHUB_REF_NAME#v}-php$TARGET@$DIGEST" > "digests/$TARGET.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.target }}
+          path: digests/
+
+  release:
+    name: GitHub release with image digests and checksums
+    needs: images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sort digests/*.txt > builder-images.txt
+          cat builder-images.txt
+          sha256sum builder-images.txt > SHA256SUMS
+          notes="Extension builder images (linux/amd64, linux/arm64), pinned by digest in builder-images.txt:
+
+          \`\`\`
+          $(cat builder-images.txt)
+          \`\`\`
+
+          Build an app's extension: \`docker run --rm -u \"\$(id -u):\$(id -g)\" -v \"\$PWD/rust:/src\" $(grep -m1 -- '-php8.4@' builder-images.txt | sed 's/@.*//')\`
+          (see docs/oxidize/getting-started.md)."
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "$notes" --verify-tag builder-images.txt SHA256SUMS

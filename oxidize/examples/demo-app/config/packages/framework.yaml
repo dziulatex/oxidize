@@ -1,6 +1,9 @@
 # see https://symfony.com/doc/current/reference/configuration/framework.html
 framework:
     secret: '%env(APP_SECRET)%'
+    # `_method` overrides the method of a POST (X-HTTP-Method-Override always
+    # does): the mode B security E2E checks that native routes refuse both.
+    http_method_override: true
 
     # Note that the session will be started ONLY if you read or write from it.
     session: true
@@ -11,5 +14,8 @@ framework:
 when@test:
     framework:
         test: true
+        # The profiler service (tests/ProfilerTest.php: the Rust panel); it collects
+        # only for requests made after $client->enableProfiler().
+        profiler: { collect: false }
         session:
             storage_factory_id: session.storage.factory.mock_file

@@ -1,15 +1,27 @@
-//! A generic listener trait and an event type, consumed from `crate::dispatcher`
-//! as `dyn Listener<PostPublished>` (generic element types resolved through `use`).
+//! A generic listener trait and two event types, consumed from `crate::dispatcher`
+//! as `dyn Listener<PostPublished>` and `dyn Listener<CommentPosted>` (generic element
+//! types resolved through `use`).
+//!
+//! Autowiring by generic arguments: `Listener<PostPublished>` and
+//! `Listener<CommentPosted>` are two traits. `#[autoconfigure_tag]` on the generic
+//! trait gives every implementor one `blog.listener` tag per implemented event (with a
+//! `type_args` attribute naming it); an iterator of `dyn Listener<X>` only gets the
+//! services implementing `Listener<X>`.
 
 use crate::dispatcher::Dispatcher;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use weld::{service, tag};
+use weld::{as_alias, as_tagged_item, autoconfigure_tag, service, tag};
 
 pub struct PostPublished {
     pub title: String,
 }
 
+pub struct CommentPosted {
+    pub author: String,
+}
+
+#[autoconfigure_tag("blog.listener")]
 pub trait Listener<E>: Send + Sync {
     fn on(&self, event: &E) -> String;
 }
@@ -44,6 +56,28 @@ impl Default for SearchIndexer {
 impl Listener<PostPublished> for SearchIndexer {
     fn on(&self, event: &PostPublished) -> String {
         format!("indexed:{}:{}", self.index, event.title)
+    }
+}
+
+/// Listens to both events; its explicit `blog.listener` tag covers both.
+impl Listener<CommentPosted> for SearchIndexer {
+    fn on(&self, event: &CommentPosted) -> String {
+        format!("indexed:comments:{}", event.author)
+    }
+}
+
+/// Listens to comments only: tagged `blog.listener` by autoconfiguration (with
+/// `type_args = "blog::events::CommentPosted"`), so it is in the comment iterator and
+/// not in the `PostPublished` one. The only `#[as_alias]` of `Listener<CommentPosted>`,
+/// so `Arc<dyn Listener<CommentPosted>>` autowires to it.
+#[service]
+#[as_tagged_item(index = "moderation", priority = 5)]
+pub struct ModerationListener;
+
+#[as_alias]
+impl Listener<CommentPosted> for ModerationListener {
+    fn on(&self, event: &CommentPosted) -> String {
+        format!("moderated:{}", event.author)
     }
 }
 

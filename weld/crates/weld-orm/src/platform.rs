@@ -90,7 +90,9 @@ pub fn to_param(value: &Value, ty: DoctrineType, backend: Backend) -> Result<Sv>
         (TypeFamily::Decimal, Value::Int(i), _) => {
             return to_param(&Value::Decimal(Decimal::from(*i)), ty, backend)
         }
-        (TypeFamily::DateTime, Value::DateTime(t), Postgres) => Sv::ChronoDateTime(Some(Box::new(*t))),
+        (TypeFamily::DateTime, Value::DateTime(t), Postgres) => {
+            Sv::ChronoDateTime(Some(Box::new(*t)))
+        }
         (TypeFamily::DateTime, Value::DateTime(t), Sqlite) => text(t.format(DATETIME).to_string()),
         (TypeFamily::DateTimeTz, Value::DateTimeTz(t), Postgres) => {
             Sv::ChronoDateTimeWithTimeZone(Some(Box::new(*t)))
@@ -146,7 +148,8 @@ fn db_err(index: usize, e: sqlx::Error) -> crate::Error {
 pub fn decode_pg(row: &PgRow, index: usize, ty: DoctrineType) -> Result<Value> {
     macro_rules! get {
         ($t:ty) => {
-            row.try_get::<Option<$t>, _>(index).map_err(|e| db_err(index, e))?
+            row.try_get::<Option<$t>, _>(index)
+                .map_err(|e| db_err(index, e))?
         };
     }
     Ok(match ty.family() {
@@ -189,7 +192,9 @@ fn raw_sqlite(row: &SqliteRow, index: usize) -> Result<Raw> {
     }
     let class = value.type_info().name().to_owned();
     Ok(match class.as_str() {
-        "INTEGER" | "BOOLEAN" => Raw::Int(row.try_get_unchecked(index).map_err(|e| db_err(index, e))?),
+        "INTEGER" | "BOOLEAN" => {
+            Raw::Int(row.try_get_unchecked(index).map_err(|e| db_err(index, e))?)
+        }
         "REAL" => Raw::Real(row.try_get_unchecked(index).map_err(|e| db_err(index, e))?),
         "BLOB" => Raw::Blob(row.try_get_unchecked(index).map_err(|e| db_err(index, e))?),
         _ => Raw::Text(row.try_get_unchecked(index).map_err(|e| db_err(index, e))?),
@@ -220,9 +225,7 @@ pub fn decode_sqlite(row: &SqliteRow, index: usize, ty: DoctrineType) -> Result<
     Ok(match (ty.family(), raw) {
         (_, Raw::Null) => Value::Null,
         (TypeFamily::Integer, Raw::Int(i)) => Value::Int(i),
-        (TypeFamily::Integer, Raw::Str(s)) => {
-            Value::Int(s.parse().map_err(|_| bad("text"))?)
-        }
+        (TypeFamily::Integer, Raw::Str(s)) => Value::Int(s.parse().map_err(|_| bad("text"))?),
         (TypeFamily::Boolean, Raw::Int(i)) => Value::Bool(i != 0),
         (TypeFamily::Float, Raw::Real(f)) => Value::Float(f),
         (TypeFamily::Float, Raw::Int(i)) => Value::Float(i as f64),
@@ -235,12 +238,12 @@ pub fn decode_sqlite(row: &SqliteRow, index: usize, ty: DoctrineType) -> Result<
         (TypeFamily::DateTimeTz, Raw::Str(s)) => {
             Value::DateTimeTz(parse_datetime(&s)?.and_utc().fixed_offset())
         }
-        (TypeFamily::Date, Raw::Str(s)) => Value::Date(
-            NaiveDate::parse_from_str(&s, DATE).map_err(|_| bad("text"))?,
-        ),
-        (TypeFamily::Time, Raw::Str(s)) => Value::Time(
-            NaiveTime::parse_from_str(&s, "%H:%M:%S%.f").map_err(|_| bad("text"))?,
-        ),
+        (TypeFamily::Date, Raw::Str(s)) => {
+            Value::Date(NaiveDate::parse_from_str(&s, DATE).map_err(|_| bad("text"))?)
+        }
+        (TypeFamily::Time, Raw::Str(s)) => {
+            Value::Time(NaiveTime::parse_from_str(&s, "%H:%M:%S%.f").map_err(|_| bad("text"))?)
+        }
         (TypeFamily::Json, Raw::Str(s)) => Value::Json(serde_json::from_str(&s)?),
         (TypeFamily::Uuid, Raw::Blob(b)) => {
             Value::Uuid(Uuid::from_slice(&b).map_err(|e| conversion(e.to_string()))?)
@@ -279,27 +282,65 @@ mod tests {
 
     #[test]
     fn nulls_are_typed_per_backend() {
-        assert_eq!(to_param(&Value::Null, DoctrineType::Integer, Backend::Postgres).unwrap(), Sv::Int(None));
-        assert_eq!(to_param(&Value::Null, DoctrineType::Uuid, Backend::Sqlite).unwrap(), Sv::Bytes(None));
-        assert_eq!(to_param(&Value::Null, DoctrineType::Guid, Backend::Sqlite).unwrap(), Sv::String(None));
+        assert_eq!(
+            to_param(&Value::Null, DoctrineType::Integer, Backend::Postgres).unwrap(),
+            Sv::Int(None)
+        );
+        assert_eq!(
+            to_param(&Value::Null, DoctrineType::Uuid, Backend::Sqlite).unwrap(),
+            Sv::Bytes(None)
+        );
+        assert_eq!(
+            to_param(&Value::Null, DoctrineType::Guid, Backend::Sqlite).unwrap(),
+            Sv::String(None)
+        );
     }
 
     #[test]
     fn sqlite_stores_dbal_text_formats() {
-        let t = NaiveDate::from_ymd_opt(2026, 3, 29).unwrap().and_hms_opt(1, 30, 0).unwrap();
+        let t = NaiveDate::from_ymd_opt(2026, 3, 29)
+            .unwrap()
+            .and_hms_opt(1, 30, 0)
+            .unwrap();
         let tz = DateTime::parse_from_rfc3339("2026-03-29T01:30:00+02:00").unwrap();
-        assert_eq!(to_param(&Value::DateTime(t), DoctrineType::Datetime, Backend::Sqlite).unwrap(), text("2026-03-29 01:30:00".into()));
-        assert_eq!(to_param(&Value::DateTimeTz(tz), DoctrineType::Datetimetz, Backend::Sqlite).unwrap(), text("2026-03-29 01:30:00".into()));
         assert_eq!(
-            to_param(&Value::Array(vec!["a".into(), "b".into()]), DoctrineType::SimpleArray, Backend::Sqlite).unwrap(),
+            to_param(&Value::DateTime(t), DoctrineType::Datetime, Backend::Sqlite).unwrap(),
+            text("2026-03-29 01:30:00".into())
+        );
+        assert_eq!(
+            to_param(
+                &Value::DateTimeTz(tz),
+                DoctrineType::Datetimetz,
+                Backend::Sqlite
+            )
+            .unwrap(),
+            text("2026-03-29 01:30:00".into())
+        );
+        assert_eq!(
+            to_param(
+                &Value::Array(vec!["a".into(), "b".into()]),
+                DoctrineType::SimpleArray,
+                Backend::Sqlite
+            )
+            .unwrap(),
             text("a,b".into())
         );
     }
 
     #[test]
     fn mismatched_values_are_rejected() {
-        assert!(to_param(&Value::String("x".into()), DoctrineType::Integer, Backend::Postgres).is_err());
-        assert!(to_param(&Value::Int(70_000), DoctrineType::Smallint, Backend::Postgres).is_err());
+        assert!(to_param(
+            &Value::String("x".into()),
+            DoctrineType::Integer,
+            Backend::Postgres
+        )
+        .is_err());
+        assert!(to_param(
+            &Value::Int(70_000),
+            DoctrineType::Smallint,
+            Backend::Postgres
+        )
+        .is_err());
     }
 
     #[test]
@@ -314,7 +355,13 @@ mod tests {
 
     #[test]
     fn numeric_affinity_matches_sqlite() {
-        assert_eq!(sqlite_numeric_affinity(Decimal::from_str("12.50").unwrap()).to_string(), "12.5");
-        assert_eq!(sqlite_numeric_affinity(Decimal::from_str("3.00").unwrap()).to_string(), "3");
+        assert_eq!(
+            sqlite_numeric_affinity(Decimal::from_str("12.50").unwrap()).to_string(),
+            "12.5"
+        );
+        assert_eq!(
+            sqlite_numeric_affinity(Decimal::from_str("3.00").unwrap()).to_string(),
+            "3"
+        );
     }
 }

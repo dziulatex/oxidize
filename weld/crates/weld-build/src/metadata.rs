@@ -137,7 +137,7 @@ fn autowiring(c: &ContainerDefinition) -> Vec<Value> {
     for (alias, target) in &c.aliases {
         let target =
             crate::passes::autowire::resolve_alias(c, target).unwrap_or_else(|| target.clone());
-        let entry = match alias.split_once(' ') {
+        let entry = match crate::definition::generics::split_alias(alias) {
             Some((ty, name)) => {
                 json!({ "type": format!("Arc<dyn {ty}>"), "service": target, "target": name })
             }

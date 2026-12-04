@@ -107,7 +107,12 @@ impl Order {
     }
     #[pre_update]
     fn on_update(&mut self) {
-        self.updated_at = Some(NaiveDate::from_ymd_opt(2030, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap());
+        self.updated_at = Some(
+            NaiveDate::from_ymd_opt(2030, 1, 1)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap(),
+        );
     }
 }
 
@@ -117,7 +122,13 @@ pub struct OrderRepository(EntityRepository<Order>);
 
 impl OrderRepository {
     pub async fn paid(&self) -> weld_orm::Result<Vec<weld_orm::Handle<Order>>> {
-        self.find_by(weld_orm::criteria! { "status" => Status::Paid }, &[], None, None).await
+        self.find_by(
+            weld_orm::criteria! { "status" => Status::Paid },
+            &[],
+            None,
+            None,
+        )
+        .await
     }
 }
 
@@ -207,8 +218,14 @@ CREATE TABLE category (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name VARCH
 
 pub async fn sqlite() -> EntityManager {
     let db = Database::connect("sqlite::memory:").await.expect("sqlite");
-    for stmt in SQLITE_SCHEMA.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-        db.execute(&weld_orm::Statement::raw(stmt)).await.expect(stmt);
+    for stmt in SQLITE_SCHEMA
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        db.execute(&weld_orm::Statement::raw(stmt))
+            .await
+            .expect(stmt);
     }
     EntityManager::new(db)
 }
@@ -225,7 +242,11 @@ pub fn customer(email: &str) -> Customer {
     Customer {
         email: email.into(),
         created_at: ts("2026-01-02 03:04:05"),
-        address: Address { street: "Main 1".into(), city: "Kraków".into(), zip: None },
+        address: Address {
+            street: "Main 1".into(),
+            city: "Kraków".into(),
+            zip: None,
+        },
         ..Default::default()
     }
 }

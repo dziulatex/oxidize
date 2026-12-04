@@ -1,0 +1,11 @@
+# Path tokens Symfony decodes or strips (see fuzz_targets/request_path.rs).
+oxidize="/_oxidize"
+oxidize_enc="/%5Foxidize"
+oxidize_enc_lower="%5f"
+front="/index.php"
+pct="%"
+pct0a="%0A"
+pct2f="%2F"
+admin="/admin"
+rust="/rust/reports"
+plus="+"

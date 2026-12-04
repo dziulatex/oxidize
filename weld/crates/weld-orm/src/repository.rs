@@ -47,13 +47,19 @@ pub struct EntityRepository<T> {
 
 impl<T> Clone for EntityRepository<T> {
     fn clone(&self) -> Self {
-        EntityRepository { em: self.em.clone(), _p: PhantomData }
+        EntityRepository {
+            em: self.em.clone(),
+            _p: PhantomData,
+        }
     }
 }
 
 impl<T: Entity> Repository<T> for EntityRepository<T> {
     fn from_entity_manager(em: EntityManager) -> Self {
-        EntityRepository { em, _p: PhantomData }
+        EntityRepository {
+            em,
+            _p: PhantomData,
+        }
     }
 }
 
@@ -62,13 +68,27 @@ pub(crate) fn column_for<T: Entity>(field: &str) -> Result<ColumnRef> {
     let meta = T::metadata();
     let alias = meta.table.clone();
     if let Some(f) = meta.field(field) {
-        return Ok(ColumnRef { alias, column: f.column.clone(), ty: f.ty });
+        return Ok(ColumnRef {
+            alias,
+            column: f.column.clone(),
+            ty: f.ty,
+        });
     }
     let k = meta.associations.iter().position(|a| a.field == field);
-    if let Some(c) = T::columns().iter().find(|c| c.association.is_some() && c.association == k) {
-        return Ok(ColumnRef { alias, column: c.name.clone(), ty: c.ty });
+    if let Some(c) = T::columns()
+        .iter()
+        .find(|c| c.association.is_some() && c.association == k)
+    {
+        return Ok(ColumnRef {
+            alias,
+            column: c.name.clone(),
+            ty: c.ty,
+        });
     }
-    Err(Error::Mapping(format!("{} has no field or owning association named '{field}'", meta.name)))
+    Err(Error::Mapping(format!(
+        "{} has no field or owning association named '{field}'",
+        meta.name
+    )))
 }
 
 impl<T: Entity> EntityRepository<T> {
@@ -102,7 +122,10 @@ impl<T: Entity> EntityRepository<T> {
         let (id, _) = sql::id_column(T::metadata())?;
         let mut order: Vec<(&str, Direction)> = order_by.to_vec();
         if order.is_empty() {
-            let id_field = T::metadata().id_field().map(|f| f.field.as_str()).unwrap_or(id);
+            let id_field = T::metadata()
+                .id_field()
+                .map(|f| f.field.as_str())
+                .unwrap_or(id);
             order.push((id_field, Direction::Asc));
         }
         for (field, dir) in order {
@@ -119,7 +142,11 @@ impl<T: Entity> EntityRepository<T> {
     }
 
     pub async fn find_one_by(&self, criteria: Criteria) -> Result<Option<Handle<T>>> {
-        Ok(self.find_by(criteria, &[], Some(1), None).await?.into_iter().next())
+        Ok(self
+            .find_by(criteria, &[], Some(1), None)
+            .await?
+            .into_iter()
+            .next())
     }
 
     pub async fn count(&self, criteria: Criteria) -> Result<i64> {

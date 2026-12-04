@@ -186,20 +186,35 @@ pub struct Ref<T> {
 
 impl<T> Default for Ref<T> {
     fn default() -> Self {
-        Ref { id: Value::Null, handle: None }
+        Ref {
+            id: Value::Null,
+            handle: None,
+        }
     }
 }
 
 impl<T> Clone for Ref<T> {
     fn clone(&self) -> Self {
-        Ref { id: self.id.clone(), handle: self.handle.clone() }
+        Ref {
+            id: self.id.clone(),
+            handle: self.handle.clone(),
+        }
     }
 }
 
 impl<T: Entity> fmt::Debug for Ref<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Ref<{}>({}{})", T::metadata().name, self.id().describe(),
-            if self.handle.is_some() { ", loaded" } else { "" })
+        write!(
+            f,
+            "Ref<{}>({}{})",
+            T::metadata().name,
+            self.id().describe(),
+            if self.handle.is_some() {
+                ", loaded"
+            } else {
+                ""
+            }
+        )
     }
 }
 
@@ -210,11 +225,17 @@ impl<T: Entity> Ref<T> {
     }
     /// Points to a managed or new entity.
     pub fn new(target: &Handle<T>) -> Self {
-        Ref { id: Value::Null, handle: Some(target.clone()) }
+        Ref {
+            id: Value::Null,
+            handle: Some(target.clone()),
+        }
     }
     /// Points to a row by identifier without loading it (Doctrine's `getReference`).
     pub fn from_id(id: impl Into<Value>) -> Self {
-        Ref { id: id.into(), handle: None }
+        Ref {
+            id: id.into(),
+            handle: None,
+        }
     }
     /// The target's identifier (the foreign key value).
     pub fn id(&self) -> Value {
@@ -243,7 +264,10 @@ impl<T: Entity> Ref<T> {
     }
     #[doc(hidden)]
     pub fn state(&self, field: &'static str) -> RefState {
-        RefState { field, handle: self.handle.as_ref().map(Handle::obj) }
+        RefState {
+            field,
+            handle: self.handle.as_ref().map(Handle::obj),
+        }
     }
     pub(crate) fn attach(&mut self, target: Handle<T>) {
         self.id = Value::Null;
@@ -260,13 +284,19 @@ pub struct Collection<T> {
 
 impl<T> Default for Collection<T> {
     fn default() -> Self {
-        Collection { items: Vec::new(), loaded: true }
+        Collection {
+            items: Vec::new(),
+            loaded: true,
+        }
     }
 }
 
 impl<T> Clone for Collection<T> {
     fn clone(&self) -> Self {
-        Collection { items: self.items.clone(), loaded: self.loaded }
+        Collection {
+            items: self.items.clone(),
+            loaded: self.loaded,
+        }
     }
 }
 
@@ -287,7 +317,10 @@ impl<T: Entity> Collection<T> {
     }
     /// The state of a collection on a freshly hydrated entity.
     pub fn unloaded() -> Self {
-        Collection { items: Vec::new(), loaded: false }
+        Collection {
+            items: Vec::new(),
+            loaded: false,
+        }
     }
     pub fn is_loaded(&self) -> bool {
         self.loaded
@@ -321,7 +354,11 @@ impl<T: Entity> Collection<T> {
     }
     #[doc(hidden)]
     pub fn state(&self, field: &'static str) -> CollectionState {
-        CollectionState { field, loaded: self.loaded, items: self.items.iter().map(Handle::obj).collect() }
+        CollectionState {
+            field,
+            loaded: self.loaded,
+            items: self.items.iter().map(Handle::obj).collect(),
+        }
     }
     pub(crate) fn set_loaded(&mut self, items: Vec<Handle<T>>) {
         self.items = items;
@@ -346,20 +383,31 @@ pub struct InverseRef<T> {
 
 impl<T> Default for InverseRef<T> {
     fn default() -> Self {
-        InverseRef { handle: None, loaded: false }
+        InverseRef {
+            handle: None,
+            loaded: false,
+        }
     }
 }
 
 impl<T> Clone for InverseRef<T> {
     fn clone(&self) -> Self {
-        InverseRef { handle: self.handle.clone(), loaded: self.loaded }
+        InverseRef {
+            handle: self.handle.clone(),
+            loaded: self.loaded,
+        }
     }
 }
 
 impl<T: Entity> fmt::Debug for InverseRef<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (&self.handle, self.loaded) {
-            (Some(h), _) => write!(f, "InverseRef<{}>({})", T::metadata().name, h.id().describe()),
+            (Some(h), _) => write!(
+                f,
+                "InverseRef<{}>({})",
+                T::metadata().name,
+                h.id().describe()
+            ),
             (None, true) => write!(f, "InverseRef<{}>(none)", T::metadata().name),
             (None, false) => write!(f, "InverseRef<{}>(not loaded)", T::metadata().name),
         }

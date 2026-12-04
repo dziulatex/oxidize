@@ -49,7 +49,9 @@ pub struct MessengerHandlers {
 impl MessengerHandlers {
     /// Called by the generated container with the `messenger.message_handler` services.
     pub fn new(handlers: Vec<Arc<dyn HandlerProvider>>) -> Self {
-        MessengerHandlers { providers: handlers }
+        MessengerHandlers {
+            providers: handlers,
+        }
     }
 
     /// The service handlers plus the free-function handlers of the binary.

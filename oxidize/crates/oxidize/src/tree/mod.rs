@@ -16,7 +16,7 @@
 mod de;
 mod ser;
 
-pub use de::NodeDeserializer;
+pub use de::{NodeDeserializer, MAX_DEPTH};
 pub use ser::BuilderSerializer;
 
 /// What a [`Node`] holds. References are already resolved by the host.

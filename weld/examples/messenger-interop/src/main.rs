@@ -21,7 +21,9 @@ use weld_messenger::{
 };
 
 fn flag(args: &[String], name: &str) -> Option<String> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1).cloned())
 }
 
 fn positional(args: &[String]) -> Vec<String> {
@@ -41,7 +43,11 @@ fn positional(args: &[String]) -> Vec<String> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt().with_writer(std::io::stderr).with_target(false).with_ansi(false).init();
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_target(false)
+        .with_ansi(false)
+        .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -61,11 +67,20 @@ async fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             let receivers = &pos[1..];
             let options = WorkerOptions {
                 limit: flag(args, "--limit").map(|v| v.parse()).transpose()?,
-                time_limit: flag(args, "--time-limit").map(|v| v.parse().map(Duration::from_secs)).transpose()?,
-                sleep: Duration::from_millis(flag(args, "--sleep-ms").map(|v| v.parse()).transpose()?.unwrap_or(200)),
+                time_limit: flag(args, "--time-limit")
+                    .map(|v| v.parse().map(Duration::from_secs))
+                    .transpose()?,
+                sleep: Duration::from_millis(
+                    flag(args, "--sleep-ms")
+                        .map(|v| v.parse())
+                        .transpose()?
+                        .unwrap_or(200),
+                ),
                 ..WorkerOptions::default()
             };
-            let stats = Worker::new(messenger, receivers.iter().cloned(), options).run_until_signal().await?;
+            let stats = Worker::new(messenger, receivers.iter().cloned(), options)
+                .run_until_signal()
+                .await?;
             println!(
                 "consumed handled={} failed={} retried={} sent_to_failure_transport={}",
                 stats.handled, stats.failed, stats.retried, stats.sent_to_failure_transport
@@ -91,21 +106,34 @@ async fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                     note: Some("gift \"wrap\"".into()),
                 }
                 .into(),
-                "invoice" => InvoiceRequested { order_id: id.clone(), total_cents: 4250, currency: "EUR".into() }.into(),
+                "invoice" => InvoiceRequested {
+                    order_id: id.clone(),
+                    total_cents: 4250,
+                    currency: "EUR".into(),
+                }
+                .into(),
                 "failing" => FailingTask { id: id.clone() }.into(),
                 other => return Err(format!("unknown message type \"{other}\"").into()),
             };
             let class = envelope.message().php_class().to_owned();
             let sent = messenger.dispatch(envelope, stamps).await?;
-            let tid = sent.last::<TransportMessageIdStamp>().map(|s| s.id.to_string()).unwrap_or_else(|| "-".into());
+            let tid = sent
+                .last::<TransportMessageIdStamp>()
+                .map(|s| s.id.to_string())
+                .unwrap_or_else(|| "-".into());
             println!("dispatched {class} {id} id={tid}");
         }
         Some("failed:show") => {
-            let limit: usize = flag(args, "--limit").map(|v| v.parse()).transpose()?.unwrap_or(usize::MAX);
+            let limit: usize = flag(args, "--limit")
+                .map(|v| v.parse())
+                .transpose()?
+                .unwrap_or(usize::MAX);
             let failed = messenger.transport("failed")?;
             let mut n = 0;
             while n < limit {
-                let Some(env) = failed.get().await?.pop() else { break };
+                let Some(env) = failed.get().await?.pop() else {
+                    break;
+                };
                 let err = env.last::<ErrorDetailsStamp>();
                 println!(
                     "failed message class={} from={} retries={} error_class={} error=\"{}\" php_trace={}",
@@ -125,7 +153,11 @@ async fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             messenger.setup_transports().await?;
             println!("transports set up");
         }
-        _ => return Err("usage: consume | dispatch | failed:show | setup (see the source header)".into()),
+        _ => {
+            return Err(
+                "usage: consume | dispatch | failed:show | setup (see the source header)".into(),
+            )
+        }
     }
     Ok(())
 }

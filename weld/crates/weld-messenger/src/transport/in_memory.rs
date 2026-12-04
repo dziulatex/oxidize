@@ -52,7 +52,13 @@ impl InMemoryTransport {
     }
     /// Messages still queued (delayed ones included).
     pub fn queued(&self) -> Vec<Envelope> {
-        self.state.lock().unwrap().queue.iter().map(|(_, _, e)| e.clone()).collect()
+        self.state
+            .lock()
+            .unwrap()
+            .queue
+            .iter()
+            .map(|(_, _, e)| e.clone())
+            .collect()
     }
 
     fn roundtrip(&self, env: Envelope) -> Result<Envelope> {
@@ -65,7 +71,9 @@ impl InMemoryTransport {
     fn id_of(env: &Envelope) -> Result<u64> {
         env.last::<InMemoryReceivedStamp>()
             .map(|s| s.id)
-            .ok_or_else(|| MessengerError::transport("No InMemoryReceivedStamp found on the Envelope."))
+            .ok_or_else(|| {
+                MessengerError::transport("No InMemoryReceivedStamp found on the Envelope.")
+            })
     }
 
     fn remove(&self, env: &Envelope, ack: bool) -> Result<()> {
@@ -85,13 +93,19 @@ impl InMemoryTransport {
 impl Sender for InMemoryTransport {
     async fn send(&self, envelope: Envelope) -> Result<Envelope> {
         let stored = self.roundtrip(envelope.clone())?;
-        let delay = envelope.last::<DelayStamp>().map_or(0, |d| d.delay.max(0) as u64);
+        let delay = envelope
+            .last::<DelayStamp>()
+            .map_or(0, |d| d.delay.max(0) as u64);
         let mut st = self.state.lock().unwrap();
         st.next_id += 1;
         let id = st.next_id;
         let at = Instant::now() + Duration::from_millis(delay);
         let envelope = envelope.with(TransportMessageIdStamp { id: id.into() });
-        st.queue.push((id, at, stored.with(TransportMessageIdStamp { id: id.into() })));
+        st.queue.push((
+            id,
+            at,
+            stored.with(TransportMessageIdStamp { id: id.into() }),
+        ));
         st.sent.push(envelope.clone());
         Ok(envelope)
     }

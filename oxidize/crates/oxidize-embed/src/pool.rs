@@ -17,6 +17,8 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 #[derive(Default)]
 pub(crate) struct Stats {
     pub restarts: AtomicU64,
+    /// PHP threads running a job right now.
+    pub busy: std::sync::atomic::AtomicUsize,
 }
 
 struct PhpThread {
@@ -26,9 +28,9 @@ struct PhpThread {
 
 /// The embedded PHP engine: N PHP threads, each with a booted Symfony kernel.
 pub struct PhpWorker {
-    jobs: Option<Sender<Job>>,
+    jobs: std::sync::RwLock<Option<Sender<Job>>>,
     threads: Vec<PhpThread>,
-    main: Option<JoinHandle<()>>,
+    main: Mutex<Option<JoinHandle<()>>>,
     stats: Arc<Stats>,
     /// One pool-wide control operation at a time.
     rolling: Mutex<()>,
@@ -43,7 +45,9 @@ impl PhpWorker {
         let threads = match (ext_php_rs::PHP_ZTS, config.threads) {
             (false, n) => {
                 if n > 1 {
-                    eprintln!("oxidize-embed: libphp is not thread-safe (NTS): using 1 PHP thread instead of {n}");
+                    tracing::warn!(
+                        "libphp is not thread-safe (NTS): using 1 PHP thread instead of {n}"
+                    );
                 }
                 1
             }
@@ -56,7 +60,8 @@ impl PhpWorker {
             stack_size: config.stack_size,
             sapi_name: config.sapi_name.clone(),
         };
-        let (jobs, rx) = crossbeam_channel::unbounded();
+        // Bounded: past `queue` waiting jobs new ones are refused (EmbedError::Busy).
+        let (jobs, rx) = crossbeam_channel::bounded(config.queue.max(1));
         let (ready_tx, ready_rx) = mpsc::channel();
         let stats = Arc::new(Stats::default());
         let thread_stats = stats.clone();
@@ -71,7 +76,9 @@ impl PhpWorker {
             Ok(t) => t,
             Err(e) => {
                 RUNNING.store(false, Ordering::SeqCst);
-                return Err(EmbedError::Boot(format!("cannot spawn the PHP thread: {e}")));
+                return Err(EmbedError::Boot(format!(
+                    "cannot spawn the PHP thread: {e}"
+                )));
             }
         };
         let mut ready: Vec<PhpThread> = Vec::with_capacity(threads);
@@ -95,7 +102,13 @@ impl PhpWorker {
             let _ = main.join();
             return Err(e);
         }
-        Ok(Self { jobs: Some(jobs), threads: ready, main: Some(main), stats, rolling: Mutex::new(()) })
+        Ok(Self {
+            jobs: std::sync::RwLock::new(Some(jobs)),
+            threads: ready,
+            main: Mutex::new(Some(main)),
+            stats,
+            rolling: Mutex::new(()),
+        })
     }
 
     /// Number of PHP threads.
@@ -108,22 +121,79 @@ impl PhpWorker {
         self.stats.restarts.load(Ordering::Relaxed)
     }
 
+    /// PHP threads running a job (a request, a scope, a call) right now.
+    pub fn busy(&self) -> usize {
+        self.stats.busy.load(Ordering::Relaxed)
+    }
+
+    /// Jobs waiting for a PHP thread.
+    pub fn queued(&self) -> usize {
+        self.jobs
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .map_or(0, Sender::len)
+    }
+
+    /// Whether the engine runs (not shut down, its threads alive).
+    pub fn alive(&self) -> bool {
+        let running = self
+            .main
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .is_some_and(|h| !h.is_finished());
+        running
+            && self
+                .jobs
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some()
+    }
+
+    /// Stops the engine: new jobs are refused ([`EmbedError::Stopped`]), the
+    /// queued ones finish, the PHP threads end and the engine shuts down;
+    /// returns once it has. Blocking; idempotent. (Dropping the worker does
+    /// the same.)
+    pub fn shutdown(&self) {
+        drop(self.jobs.write().unwrap_or_else(|p| p.into_inner()).take());
+        let main = self.main.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(main) = main {
+            let _ = main.join();
+        }
+    }
+
     fn on_php_thread(&self) -> bool {
         let me = std::thread::current().id();
         self.threads.iter().any(|t| t.id == me)
     }
 
     fn send(&self, job: Job) -> Result<(), EmbedError> {
-        self.jobs.as_ref().ok_or(EmbedError::Stopped)?.send(job).map_err(|_| EmbedError::Stopped)
+        self.jobs
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .ok_or(EmbedError::Stopped)?
+            .try_send(job)
+            .map_err(|e| match e {
+                crossbeam_channel::TrySendError::Full(_) => EmbedError::Busy,
+                crossbeam_channel::TrySendError::Disconnected(_) => EmbedError::Stopped,
+            })
     }
 
-    async fn ask<T>(&self, make: impl FnOnce(Reply<Result<T, EmbedError>>) -> Job) -> Result<T, EmbedError> {
+    async fn ask<T>(
+        &self,
+        make: impl FnOnce(Reply<Result<T, EmbedError>>) -> Job,
+    ) -> Result<T, EmbedError> {
         let (tx, rx) = oneshot::channel();
         self.send(make(Reply::Async(tx)))?;
         rx.await.unwrap_or(Err(EmbedError::Stopped))
     }
 
-    fn ask_blocking<T>(&self, make: impl FnOnce(Reply<Result<T, EmbedError>>) -> Job) -> Result<T, EmbedError> {
+    fn ask_blocking<T>(
+        &self,
+        make: impl FnOnce(Reply<Result<T, EmbedError>>) -> Job,
+    ) -> Result<T, EmbedError> {
         if self.on_php_thread() {
             return Err(EmbedError::OnPhpThread);
         }
@@ -145,25 +215,58 @@ impl PhpWorker {
     /// Checks out a PHP thread for a whole Rust request (blocking: waits while
     /// every thread is busy). See [`crate::scope`].
     pub fn open_scope(&self, request: ScopeRequest) -> Result<ScopeOpen, EmbedError> {
+        self.open_scope_within(request, None)
+    }
+
+    /// [`open_scope`](Self::open_scope) that waits at most `timeout` for a
+    /// PHP thread to open (or refuse) the scope; then
+    /// [`EmbedError::OpenTimeout`]. A thread that picks the abandoned scope up
+    /// later finds nobody listening and ends its request right away.
+    pub fn open_scope_within(
+        &self,
+        request: ScopeRequest,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<ScopeOpen, EmbedError> {
         if self.on_php_thread() {
             return Err(EmbedError::OnPhpThread);
         }
-        let (calls_tx, calls_rx) = crossbeam_channel::unbounded();
-        let (replies_tx, replies_rx) = crossbeam_channel::unbounded();
-        self.send(Job::Scope(request, Link { calls: calls_rx, replies: replies_tx }))?;
-        PhpScope::wait_open(calls_tx, replies_rx)
+        let (calls_tx, calls_rx) = crossbeam_channel::bounded(crate::scope::CALLS_CAPACITY);
+        let (replies_tx, replies_rx) = crossbeam_channel::bounded(crate::scope::REPLIES_CAPACITY);
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let max_duration = request.max_duration;
+        let nonce = crate::scope::random_nonce()?;
+        self.send(Job::Scope(
+            request,
+            Link {
+                calls: calls_rx,
+                replies: replies_tx,
+                nonce,
+                abandoned: abandoned.clone(),
+            },
+        ))?;
+        PhpScope::wait_open(calls_tx, replies_rx, timeout, max_duration, &abandoned)
     }
 
     /// Calls `$id->$method(...$args)` through `ServiceBridge::call`, outside
     /// any request; returns the envelope `{"ok": true, "value": ..}` or
     /// `{"ok": false, "error": ".."}`.
-    pub async fn call_service(&self, id: &str, method: &str, args: Vec<Value>) -> Result<Value, EmbedError> {
+    pub async fn call_service(
+        &self,
+        id: &str,
+        method: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, EmbedError> {
         let payload = json!({ "op": "call", "id": id, "method": method, "args": args }).to_string();
         self.ask(|reply| Job::Service(payload, reply)).await
     }
 
     /// [`call_service`](Self::call_service) for blocking threads.
-    pub fn call_service_blocking(&self, id: &str, method: &str, args: Vec<Value>) -> Result<Value, EmbedError> {
+    pub fn call_service_blocking(
+        &self,
+        id: &str,
+        method: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, EmbedError> {
         let payload = json!({ "op": "call", "id": id, "method": method, "args": args }).to_string();
         self.ask_blocking(|reply| Job::Service(payload, reply))
     }
@@ -195,6 +298,13 @@ impl PhpWorker {
         self.ask_blocking(|reply| Job::Service(payload, reply))
     }
 
+    /// The app's `access_control` rules (the bundle's `AccessMapExporter`),
+    /// as the envelope `{"ok": true, "value": {"version", "rules"}}`.
+    pub async fn access_map(&self) -> Result<Value, EmbedError> {
+        let payload = json!({ "op": "access_map" }).to_string();
+        self.ask(|reply| Job::Service(payload, reply)).await
+    }
+
     /// Evaluates PHP code (a statement list, like `eval()`) on a free thread
     /// and returns its `return` value as JSON. For diagnostics and tests.
     pub async fn eval(&self, code: &str) -> Result<Value, EmbedError> {
@@ -212,7 +322,10 @@ impl PhpWorker {
     /// thread's own queue (a plain eval job could land on any thread), e.g.
     /// to read per-thread state. Each thread runs it between two jobs.
     pub fn eval_on_each_thread(&self, code: &str) -> Vec<Result<Value, EmbedError>> {
-        self.threads.iter().map(|t| run_on(t, Ctl::Eval(code.to_string()))).collect()
+        self.threads
+            .iter()
+            .map(|t| run_on(t, Ctl::Eval(code.to_string())))
+            .collect()
     }
 
     /// Runs a control operation on the pool, rolling across the threads (see
@@ -235,7 +348,12 @@ impl PhpWorker {
                     let (resume_tx, resume_rx) = mpsc::channel();
                     let then = (!opcache).then_some(PhpControl::RebootKernel);
                     t.control
-                        .send(Control::Pause { paused: paused_tx, resume: resume_rx, out_of_request: opcache, then })
+                        .send(Control::Pause {
+                            paused: paused_tx,
+                            resume: resume_rx,
+                            out_of_request: opcache,
+                            then,
+                        })
                         .map_err(|_| EmbedError::Stopped)?;
                     paused_rx.recv().map_err(|_| EmbedError::Stopped)?;
                     resumes.push(resume_tx);
@@ -244,7 +362,11 @@ impl PhpWorker {
                 drop(resumes); // every paused thread resumes (and reboots)
                 Ok(vec![text(result?)])
             }
-            _ => self.threads.iter().map(|t| run_on(t, Ctl::Run(op)).map(text)).collect(),
+            _ => self
+                .threads
+                .iter()
+                .map(|t| run_on(t, Ctl::Run(op)).map(text))
+                .collect(),
         }
     }
 }
@@ -274,9 +396,20 @@ fn run_on(thread: &PhpThread, what: Ctl) -> Result<Value, EmbedError> {
 
 impl Drop for PhpWorker {
     fn drop(&mut self) {
-        self.jobs = None; // ends the job loops; the engine shuts down
+        // Ends the job loops; the engine shuts down.
+        drop(
+            self.jobs
+                .get_mut()
+                .unwrap_or_else(|p| p.into_inner())
+                .take(),
+        );
         self.threads.clear();
-        if let Some(main) = self.main.take() {
+        if let Some(main) = self
+            .main
+            .get_mut()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
             let _ = main.join();
         }
     }
@@ -289,22 +422,44 @@ impl ServiceBackend for PhpWorker {
     }
 
     fn call(&self, id: &str, method: &str, args: Vec<Value>) -> Result<Value, ServiceError> {
-        let err = |message: String| ServiceError::Call { id: id.into(), method: method.into(), message };
-        let envelope = self.call_service_blocking(id, method, args).map_err(|e| err(e.to_string()))?;
+        let err = |message: String| ServiceError::Call {
+            id: id.into(),
+            method: method.into(),
+            message,
+        };
+        let envelope = self
+            .call_service_blocking(id, method, args)
+            .map_err(|e| err(e.to_string()))?;
         match envelope["ok"].as_bool() {
             Some(true) => Ok(envelope.get("value").cloned().unwrap_or(Value::Null)),
-            Some(false) => Err(err(envelope["error"].as_str().unwrap_or("unknown error").to_string())),
-            None => Err(ServiceError::Codec("malformed reply from ServiceBridge".into())),
+            Some(false) => Err(err(envelope["error"]
+                .as_str()
+                .unwrap_or("unknown error")
+                .to_string())),
+            None => Err(ServiceError::Codec(
+                "malformed reply from ServiceBridge".into(),
+            )),
         }
     }
 
     fn state(&self, op: &str, args: Vec<Value>) -> Result<Option<Value>, ServiceError> {
-        let err = |message: String| ServiceError::Call { id: "php.state".into(), method: op.into(), message };
-        let envelope = self.state_blocking(op, args).map_err(|e| err(e.to_string()))?;
+        let err = |message: String| ServiceError::Call {
+            id: "php.state".into(),
+            method: op.into(),
+            message,
+        };
+        let envelope = self
+            .state_blocking(op, args)
+            .map_err(|e| err(e.to_string()))?;
         match envelope["ok"].as_bool() {
             Some(true) => Ok(Some(envelope.get("value").cloned().unwrap_or(Value::Null))),
-            Some(false) => Err(err(envelope["error"].as_str().unwrap_or("unknown error").to_string())),
-            None => Err(ServiceError::Codec("malformed reply from ServiceBridge::state".into())),
+            Some(false) => Err(err(envelope["error"]
+                .as_str()
+                .unwrap_or("unknown error")
+                .to_string())),
+            None => Err(ServiceError::Codec(
+                "malformed reply from ServiceBridge::state".into(),
+            )),
         }
     }
 }

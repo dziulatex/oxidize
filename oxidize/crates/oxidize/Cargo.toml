@@ -10,12 +10,16 @@ license.workspace = true
 name = "oxidize"
 
 [dependencies]
-oxidize-macros = { path = "../oxidize-macros" }
+oxidize-macros = { path = "../oxidize-macros", version = "0.1.0" }
 serde.workspace = true
 serde_json.workspace = true
 inventory.workspace = true
 libc = "0.2"
 erased-serde = "0.4"
+
+[features]
+# Entry points for the fuzz targets in oxidize/fuzz (never enabled by the crates).
+fuzzing = []
 
 [dev-dependencies]
 proptest = "1"

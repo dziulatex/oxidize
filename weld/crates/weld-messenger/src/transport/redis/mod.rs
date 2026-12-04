@@ -76,7 +76,11 @@ pub struct RedisTransport {
 }
 
 impl RedisTransport {
-    pub fn from_dsn(dsn: &Dsn, extra: &BTreeMap<String, String>, serializer: Arc<dyn Serializer>) -> Result<Self> {
+    pub fn from_dsn(
+        dsn: &Dsn,
+        extra: &BTreeMap<String, String>,
+        serializer: Arc<dyn Serializer>,
+    ) -> Result<Self> {
         let options = RedisOptions::from_dsn(dsn, extra)?;
         let tls = matches!(dsn.scheme.as_str(), "rediss" | "valkeys");
         let mut url = format!("{}://", if tls { "rediss" } else { "redis" });
@@ -87,8 +91,16 @@ impl RedisTransport {
             // `redis://secret@host`: a lone user part is the password (Symfony's auth)
             url.push_str(&format!(":{}@", enc(u)));
         }
-        let host = if dsn.host.is_empty() { "127.0.0.1" } else { dsn.host.as_str() };
-        url.push_str(&format!("{host}:{}/{}", dsn.port.unwrap_or(6379), options.dbindex));
+        let host = if dsn.host.is_empty() {
+            "127.0.0.1"
+        } else {
+            dsn.host.as_str()
+        };
+        url.push_str(&format!(
+            "{host}:{}/{}",
+            dsn.port.unwrap_or(6379),
+            options.dbindex
+        ));
         let client = redis::Client::open(url).map_err(MessengerError::config)?;
         Ok(RedisTransport {
             client,
@@ -144,7 +156,11 @@ impl RedisTransport {
         let o = &self.options;
         let mut c = self.conn().await?;
         let created: redis::RedisResult<Value> = redis::cmd("XGROUP")
-            .arg("CREATE").arg(&o.stream).arg(&o.group).arg(0).arg("MKSTREAM")
+            .arg("CREATE")
+            .arg(&o.stream)
+            .arg(&o.group)
+            .arg(0)
+            .arg("MKSTREAM")
             .query_async(&mut c)
             .await;
         if let Err(e) = created {
@@ -153,7 +169,9 @@ impl RedisTransport {
             }
         }
         if o.delete_after_ack || o.delete_after_reject {
-            let groups = self.query(redis::cmd("XINFO").arg("GROUPS").arg(&o.stream)).await?;
+            let groups = self
+                .query(redis::cmd("XINFO").arg("GROUPS").arg(&o.stream))
+                .await?;
             if matches!(&groups, Value::Array(g) if g.len() > 1) {
                 return Err(MessengerError::config(format!(
                     "More than one group exists for stream \"{}\", delete_after_ack and delete_after_reject \
@@ -167,27 +185,52 @@ impl RedisTransport {
     }
 
     /// Adds a message: to the stream now, or to the delayed sorted set.
-    pub async fn add(&self, body: &str, headers: &IndexMap<String, String>, delay_ms: i64) -> Result<String> {
+    pub async fn add(
+        &self,
+        body: &str,
+        headers: &IndexMap<String, String>,
+        delay_ms: i64,
+    ) -> Result<String> {
         self.ensure_setup().await?;
         let o = &self.options;
         if delay_ms > 0 {
             let mut raw = [0u8; 9];
             rand::thread_rng().fill_bytes(&mut raw);
             let uniqid = base64(&raw);
-            let member = to_php_json(&DelayedPayload { body, headers, uniqid: uniqid.clone() })?;
+            let member = to_php_json(&DelayedPayload {
+                body,
+                headers,
+                uniqid: uniqid.clone(),
+            })?;
             let score = now_ms() + delay_ms;
-            self.query(redis::cmd("ZADD").arg(o.queue()).arg("NX").arg(score).arg(member)).await?;
+            self.query(
+                redis::cmd("ZADD")
+                    .arg(o.queue())
+                    .arg("NX")
+                    .arg(score)
+                    .arg(member),
+            )
+            .await?;
             return Ok(uniqid);
         }
-        let json = to_php_json(&StreamPayload { body: body.to_owned(), headers: headers.clone() })?;
-        let value = if o.serializer == 1 { serialize_string(&json) } else { json };
+        let json = to_php_json(&StreamPayload {
+            body: body.to_owned(),
+            headers: headers.clone(),
+        })?;
+        let value = if o.serializer == 1 {
+            serialize_string(&json)
+        } else {
+            json
+        };
         let mut cmd = redis::cmd("XADD");
         cmd.arg(&o.stream);
         if o.stream_max_entries > 0 {
             cmd.arg("MAXLEN").arg("~").arg(o.stream_max_entries);
         }
         cmd.arg("*").arg("message").arg(value);
-        string(&self.query(&cmd).await?).ok_or_else(|| MessengerError::transport("Could not add a message to the redis stream."))
+        string(&self.query(&cmd).await?).ok_or_else(|| {
+            MessengerError::transport("Could not add a message to the redis stream.")
+        })
     }
 
     /// Moves due delayed messages to the stream (Symfony's `handleDelayedMessages()`).
@@ -196,13 +239,25 @@ impl RedisTransport {
         let queue = o.queue();
         let now = now_ms();
         let claim_expiry = now + (o.redeliver_timeout * 1000).max(1000) / 1000 * 1000;
-        let count = int(&self.query(redis::cmd("ZCOUNT").arg(&queue).arg(0).arg(now)).await?).unwrap_or(0);
+        let count = int(&self
+            .query(redis::cmd("ZCOUNT").arg(&queue).arg(0).arg(now))
+            .await?)
+        .unwrap_or(0);
         for _ in 0..count {
             let claimed = self
-                .query(redis::cmd("EVAL").arg(CLAIM_DELAYED_MESSAGE_SCRIPT).arg(1).arg(&queue).arg(now).arg(claim_expiry))
+                .query(
+                    redis::cmd("EVAL")
+                        .arg(CLAIM_DELAYED_MESSAGE_SCRIPT)
+                        .arg(1)
+                        .arg(&queue)
+                        .arg(now)
+                        .arg(claim_expiry),
+                )
                 .await?;
             let Value::Array(parts) = claimed else { break };
-            let Some(member) = parts.first().and_then(bytes) else { break };
+            let Some(member) = parts.first().and_then(bytes) else {
+                break;
+            };
             let payload: StreamPayload = match serde_json::from_slice::<StreamPayload>(member) {
                 Ok(p) => p,
                 Err(_) => StreamPayload {
@@ -211,7 +266,8 @@ impl RedisTransport {
                 },
             };
             self.add(&payload.body, &payload.headers, 0).await?;
-            self.query(redis::cmd("ZREM").arg(&queue).arg(member)).await?;
+            self.query(redis::cmd("ZREM").arg(&queue).arg(member))
+                .await?;
         }
         Ok(())
     }
@@ -221,9 +277,16 @@ impl RedisTransport {
         let reply = self
             .query(
                 redis::cmd("XREADGROUP")
-                    .arg("GROUP").arg(&o.group).arg(&o.consumer)
-                    .arg("COUNT").arg(1).arg("BLOCK").arg(1)
-                    .arg("STREAMS").arg(&o.stream).arg(id),
+                    .arg("GROUP")
+                    .arg(&o.group)
+                    .arg(&o.consumer)
+                    .arg("COUNT")
+                    .arg(1)
+                    .arg("BLOCK")
+                    .arg(1)
+                    .arg("STREAMS")
+                    .arg(&o.stream)
+                    .arg(id),
             )
             .await?;
         Ok(first_entry(&reply))
@@ -231,18 +294,40 @@ impl RedisTransport {
 
     async fn claim_old_pending(&self) -> Result<()> {
         let o = &self.options;
-        let pending = self.query(redis::cmd("XPENDING").arg(&o.stream).arg(&o.group).arg("-").arg("+").arg(1)).await?;
-        let Value::Array(list) = pending else { return Ok(()) };
-        let Some(Value::Array(p)) = list.first() else { return Ok(()) };
-        let (Some(id), Some(owner), Some(idle)) = (p.first().and_then(string), p.get(1).and_then(string), p.get(2).and_then(int)) else {
+        let pending = self
+            .query(
+                redis::cmd("XPENDING")
+                    .arg(&o.stream)
+                    .arg(&o.group)
+                    .arg("-")
+                    .arg("+")
+                    .arg(1),
+            )
+            .await?;
+        let Value::Array(list) = pending else {
+            return Ok(());
+        };
+        let Some(Value::Array(p)) = list.first() else {
+            return Ok(());
+        };
+        let (Some(id), Some(owner), Some(idle)) = (
+            p.first().and_then(string),
+            p.get(1).and_then(string),
+            p.get(2).and_then(int),
+        ) else {
             return Ok(());
         };
         if owner == o.consumer || idle < o.redeliver_timeout * 1000 {
             return Ok(());
         }
         self.query(
-            redis::cmd("XCLAIM").arg(&o.stream).arg(&o.group).arg(&o.consumer)
-                .arg(o.redeliver_timeout * 1000).arg(&id).arg("JUSTID"),
+            redis::cmd("XCLAIM")
+                .arg(&o.stream)
+                .arg(&o.group)
+                .arg(&o.consumer)
+                .arg(o.redeliver_timeout * 1000)
+                .arg(&id)
+                .arg("JUSTID"),
         )
         .await?;
         self.state.lock().await.last_pending_id = Some("0".into());
@@ -262,7 +347,9 @@ impl RedisTransport {
         };
         if claim_due {
             self.claim_old_pending().await?;
-            self.state.lock().await.next_claim = Some(Instant::now() + Duration::from_millis(self.options.claim_interval.max(0) as u64));
+            self.state.lock().await.next_claim = Some(
+                Instant::now() + Duration::from_millis(self.options.claim_interval.max(0) as u64),
+            );
             if let Some(m) = self.pending().await? {
                 return Ok(Some(m));
             }
@@ -299,13 +386,19 @@ impl RedisTransport {
 
     async fn ack_id(&self, id: &str, delete: bool) -> Result<()> {
         let o = &self.options;
-        let acked = int(&self.query(redis::cmd("XACK").arg(&o.stream).arg(&o.group).arg(id)).await?).unwrap_or(0);
+        let acked = int(&self
+            .query(redis::cmd("XACK").arg(&o.stream).arg(&o.group).arg(id))
+            .await?)
+        .unwrap_or(0);
         if acked > 0 && delete {
-            self.query(redis::cmd("XDEL").arg(&o.stream).arg(id)).await?;
+            self.query(redis::cmd("XDEL").arg(&o.stream).arg(id))
+                .await?;
         }
         self.state.lock().await.inflight.remove(id);
         if acked == 0 {
-            return Err(MessengerError::transport(format!("Could not acknowledge redis message \"{id}\".")));
+            return Err(MessengerError::transport(format!(
+                "Could not acknowledge redis message \"{id}\"."
+            )));
         }
         Ok(())
     }
@@ -314,7 +407,9 @@ impl RedisTransport {
         envelope
             .last::<RedisReceivedStamp>()
             .map(|s| s.id.clone())
-            .ok_or_else(|| MessengerError::transport("No RedisReceivedStamp found on the Envelope."))
+            .ok_or_else(|| {
+                MessengerError::transport("No RedisReceivedStamp found on the Envelope.")
+            })
     }
 }
 
@@ -342,8 +437,17 @@ impl Receiver for RedisTransport {
             };
             let json = unserialize_string(&data).unwrap_or(&data);
             let decoded = serde_json::from_slice::<StreamPayload>(json)
-                .map_err(|e| MessengerError::Decoding(format!("Could not decode the Redis stream entry: {e}")))
-                .and_then(|p| self.serializer.decode(&EncodedEnvelope { body: p.body, headers: p.headers }));
+                .map_err(|e| {
+                    MessengerError::Decoding(format!(
+                        "Could not decode the Redis stream entry: {e}"
+                    ))
+                })
+                .and_then(|p| {
+                    self.serializer.decode(&EncodedEnvelope {
+                        body: p.body,
+                        headers: p.headers,
+                    })
+                });
             return match decoded {
                 Ok(env) => Ok(vec![env
                     .without_all::<TransportMessageIdStamp>()
@@ -358,20 +462,33 @@ impl Receiver for RedisTransport {
     }
 
     async fn ack(&self, envelope: &Envelope) -> Result<()> {
-        self.ack_id(&Self::received_id(envelope)?, self.options.delete_after_ack).await
+        self.ack_id(&Self::received_id(envelope)?, self.options.delete_after_ack)
+            .await
     }
 
     async fn reject(&self, envelope: &Envelope) -> Result<()> {
-        self.ack_id(&Self::received_id(envelope)?, self.options.delete_after_reject).await
+        self.ack_id(
+            &Self::received_id(envelope)?,
+            self.options.delete_after_reject,
+        )
+        .await
     }
 
     async fn message_count(&self) -> Result<Option<u64>> {
-        let groups = self.query(redis::cmd("XINFO").arg("GROUPS").arg(&self.options.stream)).await?;
-        let Value::Array(groups) = groups else { return Ok(Some(0)) };
+        let groups = self
+            .query(redis::cmd("XINFO").arg("GROUPS").arg(&self.options.stream))
+            .await?;
+        let Value::Array(groups) = groups else {
+            return Ok(Some(0));
+        };
         for g in groups {
             let fields = kv(&g);
-            if fields.get("name").and_then(|v| string(v)).as_deref() == Some(self.options.group.as_str()) {
-                return Ok(Some(fields.get("lag").and_then(|v| int(v)).unwrap_or(0).max(0) as u64));
+            if fields.get("name").and_then(|v| string(v)).as_deref()
+                == Some(self.options.group.as_str())
+            {
+                return Ok(Some(
+                    fields.get("lag").and_then(|v| int(v)).unwrap_or(0).max(0) as u64,
+                ));
             }
         }
         Ok(Some(0))
@@ -384,4 +501,3 @@ impl Transport for RedisTransport {
         self.setup_stream().await
     }
 }
-

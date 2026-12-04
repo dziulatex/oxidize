@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Oxidize\Bundle\Controller;
 
 use Oxidize\Bundle\Bridge\ServiceBridge;
+use Oxidize\Bundle\Protocol;
+use Oxidize\Bundle\Security\InternalSecrets;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -33,10 +35,18 @@ final class ServiceEndpointController
 
     public function __invoke(Request $request): JsonResponse
     {
-        $given = (string) $request->headers->get(self::SECRET_HEADER, '');
-        if ('' === $this->secret || !hash_equals($this->secret, $given)) {
+        // Checked and removed from the request early (InternalHeadersListener).
+        if (!InternalSecrets::verify($request, self::SECRET_HEADER, $this->secret)) {
             return new JsonResponse(['ok' => false, 'error' => 'forbidden'], 403);
         }
+        $response = Protocol::refuse($request) ?? $this->serve($request);
+        Protocol::stamp($response);
+
+        return $response;
+    }
+
+    private function serve(Request $request): JsonResponse
+    {
         try {
             $payload = json_decode($request->getContent(), true, 64, \JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
@@ -65,7 +75,7 @@ final class ServiceEndpointController
 
     /**
      * PHP control operations for the mode B server in front of php-fpm
-     * (`POST /_oxidize/admin/php/{op}`). They run in the php-fpm worker that
+     * (`POST /admin/php/{op}` on its admin listener). They run in the php-fpm worker that
      * got this request: OPcache is shared by the pool, a services reset only
      * concerns this worker, and a cache clear rewrites the shared cache dir.
      *

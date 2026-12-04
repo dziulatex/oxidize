@@ -9,8 +9,15 @@ impl Ctx<'_> {
     /// Denormalizes `payload` into the PHP event class, dispatches it with Symfony's
     /// event dispatcher (PHP and Rust listeners run), and returns the event after
     /// dispatch, normalized (listeners' changes included).
-    pub fn dispatch_event<P: Serialize + ?Sized>(&self, class: &str, payload: &P) -> Result<Value, ServiceError> {
-        self.state_op("event.dispatch", vec![class.into(), crate::ctx::encode(payload)?])
+    pub fn dispatch_event<P: Serialize + ?Sized>(
+        &self,
+        class: &str,
+        payload: &P,
+    ) -> Result<Value, ServiceError> {
+        self.state_op(
+            "event.dispatch",
+            vec![class.into(), crate::ctx::encode(payload)?],
+        )
     }
 
     /// [`dispatch_event`](Self::dispatch_event), decoding the dispatched event into `E`.
@@ -20,7 +27,8 @@ impl Ctx<'_> {
         payload: &P,
     ) -> Result<E, ServiceError> {
         let out = self.dispatch_event(class, payload)?;
-        serde_json::from_value(out).map_err(|e| ServiceError::Codec(format!("dispatched {class}: {e}")))
+        serde_json::from_value(out)
+            .map_err(|e| ServiceError::Codec(format!("dispatched {class}: {e}")))
     }
 }
 
@@ -43,9 +51,22 @@ mod tests {
             Ok(ev)
         });
         let ctx = Ctx::new(&fake);
-        let ev: Placed = ctx.dispatch_event_as("App\\Event\\OrderPlaced", &json!({ "status": "new" })).unwrap();
-        assert_eq!(ev, Placed { status: "review".into() });
-        assert_eq!(fake.calls()[0], ("event.dispatch".to_string(), vec![json!("App\\Event\\OrderPlaced"), json!({ "status": "new" })]));
+        let ev: Placed = ctx
+            .dispatch_event_as("App\\Event\\OrderPlaced", &json!({ "status": "new" }))
+            .unwrap();
+        assert_eq!(
+            ev,
+            Placed {
+                status: "review".into()
+            }
+        );
+        assert_eq!(
+            fake.calls()[0],
+            (
+                "event.dispatch".to_string(),
+                vec![json!("App\\Event\\OrderPlaced"), json!({ "status": "new" })]
+            )
+        );
         assert!(ctx.dispatch_event_as::<Vec<u8>, _>("X", &()).is_err());
     }
 }

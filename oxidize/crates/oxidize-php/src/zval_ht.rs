@@ -10,9 +10,14 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 /// `HASH_FLAG_PACKED` (Zend/zend_hash.h), unchanged since PHP 7.0.
 const HASH_FLAG_PACKED: u8 = 1 << 2;
-/// Since PHP 8.2 (module API 20220829) a packed array stores bare zvals
-/// (`arPacked`); before, it used buckets with a null key like a hash.
-const PACKED_AS_ZVALS: bool = ZEND_MODULE_API_NO >= 20220829;
+// A packed array stores bare zvals (`arPacked`) since PHP 8.2 (module API
+// 20220829); before, it used buckets with a null key. build.rs refuses older
+// PHP with a readable error; this assertion keeps the layout assumption tied
+// to the headers the bindings were generated from.
+const _: () = assert!(
+    ZEND_MODULE_API_NO >= 20220829,
+    "oxidize-php needs PHP >= 8.2"
+);
 
 /// An array key as PHP stores it: integer, or a (possibly non-UTF-8) string.
 #[derive(Clone, Copy, Debug)]
@@ -36,15 +41,20 @@ pub struct Entries<'a> {
     packed: bool,
 }
 
-/// Whether slots are bare zvals (packed array on PHP >= 8.2).
+/// Whether slots are bare zvals (a packed array), not buckets.
 fn zval_slots(ht: &ZendHashTable) -> bool {
     // SAFETY: `u.v.flags` is a plain field of an initialized array.
-    PACKED_AS_ZVALS && unsafe { ht.u.v.flags } & HASH_FLAG_PACKED != 0
+    (unsafe { ht.u.v.flags } & HASH_FLAG_PACKED) != 0
 }
 
 pub fn entries(ht: &ZendHashTable) -> Entries<'_> {
     // An uninitialized array has nNumUsed == 0, so no slot is ever read.
-    Entries { ht, pos: 0, end: ht.nNumUsed, packed: zval_slots(ht) }
+    Entries {
+        ht,
+        pos: 0,
+        end: ht.nNumUsed,
+        packed: zval_slots(ht),
+    }
 }
 
 /// The first live element at or after slot `*pos`; `*pos` moves past it.
@@ -52,20 +62,32 @@ pub fn entry_at<'a>(ht: &'a ZendHashTable, pos: &mut u32) -> Option<(Key<'a>, &'
     step(ht, zval_slots(ht), ht.nNumUsed, pos)
 }
 
-fn step<'a>(ht: &'a ZendHashTable, packed: bool, end: u32, pos: &mut u32) -> Option<(Key<'a>, &'a Zval)> {
+fn step<'a>(
+    ht: &'a ZendHashTable,
+    packed: bool,
+    end: u32,
+    pos: &mut u32,
+) -> Option<(Key<'a>, &'a Zval)> {
     while *pos < end {
         let i = *pos;
         *pos += 1;
         // SAFETY: `i < end <= nNumUsed`, so slot `i` lies inside the array's
-        // data (zvals when packed on PHP >= 8.2, buckets otherwise). A
+        // data (zvals when packed, buckets otherwise). A
         // bucket's non-null key is a valid zend_string owned by the array,
         // which outlives `'a` because `ht` is borrowed for `'a`.
         let (key, val): (Key<'a>, &'a Zval) = unsafe {
             if packed {
-                (Key::Long(i64::from(i)), &*ht.__bindgen_anon_1.arPacked.add(i as usize))
+                (
+                    Key::Long(i64::from(i)),
+                    &*ht.__bindgen_anon_1.arPacked.add(i as usize),
+                )
             } else {
                 let b = &*ht.__bindgen_anon_1.arData.add(i as usize);
-                let key = if b.key.is_null() { Key::Long(b.h as i64) } else { Key::Str(&*b.key) };
+                let key = if b.key.is_null() {
+                    Key::Long(b.h as i64)
+                } else {
+                    Key::Str(&*b.key)
+                };
                 (key, &b.val)
             }
         };
@@ -111,7 +133,9 @@ pub fn is_list(ht: &ZendHashTable) -> bool {
     if packed && ht.nNumUsed == ht.nNumOfElements {
         return true; // packed without holes: slot i holds key i
     }
-    entries(ht).enumerate().all(|(i, (k, _))| matches!(k, Key::Long(n) if u64::try_from(n) == Ok(i as u64)))
+    entries(ht)
+        .enumerate()
+        .all(|(i, (k, _))| matches!(k, Key::Long(n) if u64::try_from(n) == Ok(i as u64)))
 }
 
 /// Number of live elements (`zend_hash_num_elements`).

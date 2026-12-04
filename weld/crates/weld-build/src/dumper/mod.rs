@@ -242,8 +242,16 @@ impl<'a> RustDumper<'a> {
 
 /// A path as written in generated code: paths of other crates (`weld_orm::Database`)
 /// get a leading `::`, so a module of the same name in the application cannot shadow
-/// them; `crate::` paths and single names are unchanged.
+/// them; `crate::` paths and single names are unchanged. Paths inside generic
+/// arguments (`crate::Handler<weld_x::Event>`) are converted the same way.
 pub(crate) fn rust_path(path: &str) -> String {
+    if path.starts_with('<') {
+        return path.to_owned();
+    }
+    crate::definition::generics::map_paths(path, rust_path_segment)
+}
+
+fn rust_path_segment(path: &str) -> String {
     let relative =
         path.starts_with("crate::") || path.starts_with("self::") || path.starts_with("super::");
     if path.contains("::") && !relative && !path.starts_with("::") && !path.starts_with('<') {

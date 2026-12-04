@@ -27,7 +27,7 @@
 //! private by default (unless `_defaults.public`), removed when private and unused.
 
 use crate::definition::{
-    ArgKind, Argument, Constructor, Definition, ElemType, ParamValue, Tag, TypeRef,
+    generics, ArgKind, Argument, Constructor, Definition, ElemType, ParamValue, Tag, TypeRef,
 };
 use crate::{BuildError, CompilerPass, ContainerBuilder};
 
@@ -49,9 +49,14 @@ pub trait Bundle {
 }
 
 /// `my_crate::Type` / `::my_crate::Type` → `my_crate::Type` (the form scanned code
-/// resolves to, so autowiring matches).
+/// resolves to, so autowiring matches). Generic arguments get the canonical spacing and
+/// lose their leading `::` too (`::x::H< ::x::A >` → `x::H<x::A>`).
 fn normalize(path: &str) -> String {
-    path.trim_start_matches("::").to_owned()
+    let path = path.trim_start_matches("::");
+    if !path.contains('<') {
+        return path.to_owned();
+    }
+    crate::scanner::canonical_type(path).unwrap_or_else(|| path.to_owned())
 }
 
 impl ContainerBuilder {
@@ -272,8 +277,13 @@ impl ServiceBuilder<'_> {
 
     fn iterator(self, name: &str, tag: &str, trait_path: &str, lazy: bool) -> Self {
         let path = normalize(trait_path);
+        let text = if generics::is_generic(&path) {
+            format!("dyn {}", crate::dumper::rust_path(&path))
+        } else {
+            format!("dyn ::{path}")
+        };
         let elem = ElemType {
-            text: format!("dyn ::{path}"),
+            text,
             ty: TypeRef::Dyn(path),
         };
         self.arg(

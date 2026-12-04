@@ -72,12 +72,14 @@ final class RustRoutesTest extends WebTestCase
         self::assertSame(['text' => 'Hello, Ann! (greeted by PHP)'], json_decode((string) $client->getResponse()->getContent(), true));
     }
 
-    public function testPhpServiceExceptionBecomes500WithMessage(): void
+    public function testPhpServiceExceptionBecomesGeneric500(): void
     {
         $client = self::createClient();
         $client->request('GET', '/rust/greet/error');
         self::assertResponseStatusCodeSame(500);
-        self::assertStringContainsString('InvalidArgumentException: Name must not be empty', (string) $client->getResponse()->getContent());
+        // The PHP exception message goes to the log; it reaches the client only
+        // with OXIDIZE_DEBUG_ERRORS=1.
+        self::assertSame('{"error":"Internal Server Error"}', (string) $client->getResponse()->getContent());
     }
 
     public function testPanicBecomes500AndTheProcessSurvives(): void

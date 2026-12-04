@@ -32,7 +32,12 @@ pub(crate) struct Inner {
 
 impl std::fmt::Debug for EntityManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "EntityManager({:?}, {} managed)", self.inner.db.backend(), self.inner.uow.lock().len())
+        write!(
+            f,
+            "EntityManager({:?}, {} managed)",
+            self.inner.db.backend(),
+            self.inner.uow.lock().len()
+        )
     }
 }
 
@@ -93,7 +98,9 @@ impl EntityManager {
     /// The managed instance of `T` with this identifier, if already loaded.
     pub fn managed<T: Entity>(&self, id: &Value) -> Option<Handle<T>> {
         let uow = self.inner.uow.lock();
-        uow.lookup(TypeId::of::<T>(), id).cloned().and_then(Handle::from_obj)
+        uow.lookup(TypeId::of::<T>(), id)
+            .cloned()
+            .and_then(Handle::from_obj)
     }
 
     /// Finds by identifier: the identity map first, then one SELECT.
@@ -114,7 +121,11 @@ impl EntityManager {
     pub async fn get<T: Entity>(&self, id: impl Into<Value>) -> Result<Handle<T>> {
         let id = id.into();
         self.find::<T>(id.clone()).await?.ok_or_else(|| {
-            Error::NoResult(format!("{} with identifier {} not found", T::metadata().name, id.describe()))
+            Error::NoResult(format!(
+                "{} with identifier {} not found",
+                T::metadata().name,
+                id.describe()
+            ))
         })
     }
 
@@ -148,7 +159,9 @@ impl EntityManager {
     pub async fn begin_transaction(&self) -> Result<()> {
         let mut tx = self.inner.tx.lock().await;
         if tx.is_some() {
-            return Err(Error::InvalidState("a transaction is already active".into()));
+            return Err(Error::InvalidState(
+                "a transaction is already active".into(),
+            ));
         }
         *tx = Some(self.inner.db.begin().await?);
         Ok(())
@@ -156,14 +169,18 @@ impl EntityManager {
 
     pub async fn commit(&self) -> Result<()> {
         let tx = self.inner.tx.lock().await.take();
-        tx.ok_or_else(|| Error::InvalidState("no active transaction".into()))?.commit().await
+        tx.ok_or_else(|| Error::InvalidState("no active transaction".into()))?
+            .commit()
+            .await
     }
 
     /// Rolls back the database transaction. The unit of work is not reverted: call
     /// [`clear`](Self::clear) afterwards, like Doctrine's closed entity manager.
     pub async fn rollback(&self) -> Result<()> {
         let tx = self.inner.tx.lock().await.take();
-        tx.ok_or_else(|| Error::InvalidState("no active transaction".into()))?.rollback().await
+        tx.ok_or_else(|| Error::InvalidState("no active transaction".into()))?
+            .rollback()
+            .await
     }
 
     pub async fn in_transaction(&self) -> bool {
@@ -212,7 +229,10 @@ impl EntityManager {
     }
 
     /// Runs a SELECT of `T::columns()` (from offset 0) and hydrates through the identity map.
-    pub(crate) async fn fetch_entities<T: Entity>(&self, stmt: &Statement) -> Result<Vec<Handle<T>>> {
+    pub(crate) async fn fetch_entities<T: Entity>(
+        &self,
+        stmt: &Statement,
+    ) -> Result<Vec<Handle<T>>> {
         let rows = self.fetch_rows(stmt).await?;
         rows.iter().map(|r| self.hydrate::<T>(r, 0)).collect()
     }

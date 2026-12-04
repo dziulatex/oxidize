@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/oxidize", "crates/oxidize-macros", "crates/oxidize-php", "crates/oxidize-server", "crates/oxidize-embed"]
-exclude = ["examples"]
+exclude = ["examples", "fuzz"]
 
 [workspace.package]
 version = "0.1.0"

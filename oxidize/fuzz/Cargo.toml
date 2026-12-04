@@ -1,0 +1,78 @@
+[package]
+name = "oxidize-fuzz"
+version = "0.0.0"
+license = "MIT OR Apache-2.0"
+publish = false
+edition = "2021"
+description = "cargo-fuzz (libFuzzer) targets for the places where untrusted bytes meet parsing or raw memory; see README.md."
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not part of the oxidize workspace (nightly only, see `make oxidize-fuzz`).
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+oxidize = { package = "oxidize-core", path = "../crates/oxidize", features = ["fuzzing"] }
+oxidize-server = { path = "../crates/oxidize-server" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt", "macros"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "request_path"
+path = "fuzz_targets/request_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "router"
+path = "fuzz_targets/router.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scope_frames"
+path = "fuzz_targets/scope_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fastcgi_records"
+path = "fuzz_targets/fastcgi_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shared_segment"
+path = "fuzz_targets/shared_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tree_de"
+path = "fuzz_targets/tree_de.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tree_ser"
+path = "fuzz_targets/tree_ser.rs"
+test = false
+doc = false
+bench = false

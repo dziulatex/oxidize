@@ -18,7 +18,8 @@ use std::sync::OnceLock;
 const QUEUE_KEY: &str = "oxidize:bench:queue";
 
 fn env(name: &str) -> Result<String, HttpError> {
-    std::env::var(name).map_err(|_| HttpError::new(503, format!("{name} is not set (benchmark routes only)")))
+    std::env::var(name)
+        .map_err(|_| HttpError::new(503, format!("{name} is not set (benchmark routes only)")))
 }
 
 fn unavailable(e: impl std::fmt::Display) -> HttpError {
@@ -40,7 +41,11 @@ struct QueuedEvent<'a> {
 /// S1: same payload and key as the PHP twin (`json_encode` gives the same bytes).
 #[route("/rust/queue/{name}", methods = ["POST"], name = "rust_queue")]
 fn queue(name: String) -> Result<Json<serde_json::Value>, HttpError> {
-    let payload = serde_json::to_string(&QueuedEvent { event: "signup", name: &name }).map_err(unavailable)?;
+    let payload = serde_json::to_string(&QueuedEvent {
+        event: "signup",
+        name: &name,
+    })
+    .map_err(unavailable)?;
     let length: i64 = REDIS.with(|cell| -> Result<i64, HttpError> {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
@@ -59,8 +64,15 @@ fn queue(name: String) -> Result<Json<serde_json::Value>, HttpError> {
 
 /// S2: the Doctrine work stays in PHP; Rust only calls the service.
 #[route("/rust/orders/{customer}/{item}/{amount}", methods = ["POST"], name = "rust_orders")]
-fn orders(customer: String, item: String, amount: i32, ctx: &Ctx) -> Result<Json<serde_json::Value>, HttpError> {
-    let rows = ctx.service("App\\Service\\OrderService")?.call("placeAndList", (customer, item, amount))?;
+fn orders(
+    customer: String,
+    item: String,
+    amount: i32,
+    ctx: &Ctx,
+) -> Result<Json<serde_json::Value>, HttpError> {
+    let rows = ctx
+        .service("App\\Service\\OrderService")?
+        .call("placeAndList", (customer, item, amount))?;
     Ok(Json(rows))
 }
 
@@ -80,17 +92,32 @@ fn pg() -> Result<&'static (tokio::runtime::Runtime, sqlx::PgPool), HttpError> {
         return Ok(pg);
     }
     let url = env("OXIDIZE_BENCH_PG")?;
-    let max = std::env::var("OXIDIZE_BENCH_PG_POOL").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
-    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(unavailable)?;
+    let max = std::env::var("OXIDIZE_BENCH_PG_POOL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(unavailable)?;
     let pool = runtime
-        .block_on(sqlx::postgres::PgPoolOptions::new().max_connections(max).connect(&url))
+        .block_on(
+            sqlx::postgres::PgPoolOptions::new()
+                .max_connections(max)
+                .connect(&url),
+        )
         .map_err(unavailable)?;
     Ok(PG.get_or_init(|| (runtime, pool)))
 }
 
 /// S2b: the same insert + select as `OrderService::placeAndList`, natively.
 #[route("/rust/orders-native/{customer}/{item}/{amount}", methods = ["POST"], name = "rust_orders_native")]
-fn orders_native(customer: String, item: String, amount: i32) -> Result<Json<Vec<OrderRow>>, HttpError> {
+fn orders_native(
+    customer: String,
+    item: String,
+    amount: i32,
+) -> Result<Json<Vec<OrderRow>>, HttpError> {
     let (runtime, pool) = pg()?;
     let rows = runtime
         .block_on(async {
@@ -113,8 +140,15 @@ fn orders_native(customer: String, item: String, amount: i32) -> Result<Json<Vec
 
 /// S3: Messenger stays in PHP; the message is built there from an array.
 #[route("/rust/dispatch/{customer}/{item}/{amount}", methods = ["POST"], name = "rust_dispatch")]
-fn dispatch(customer: String, item: String, amount: i32, ctx: &Ctx) -> Result<Json<serde_json::Value>, HttpError> {
+fn dispatch(
+    customer: String,
+    item: String,
+    amount: i32,
+    ctx: &Ctx,
+) -> Result<Json<serde_json::Value>, HttpError> {
     let data = serde_json::json!({ "customer": customer, "item": item, "amount": amount });
-    let out = ctx.service("App\\Service\\OrderDispatcher")?.call("dispatch", (data,))?;
+    let out = ctx
+        .service("App\\Service\\OrderDispatcher")?
+        .call("dispatch", (data,))?;
     Ok(Json(out))
 }

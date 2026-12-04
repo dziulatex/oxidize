@@ -281,7 +281,7 @@ pub fn type_text(scope: &ModuleScope, ty: &syn::Type) -> String {
 
 /// A path resolved to its canonical form, with the last segment's generic arguments
 /// resolved too.
-fn path_text(scope: &ModuleScope, path: &syn::Path) -> String {
+pub(super) fn path_text(scope: &ModuleScope, path: &syn::Path) -> String {
     format!(
         "{}{}",
         scope.resolve(path).join("::"),
@@ -289,7 +289,8 @@ fn path_text(scope: &ModuleScope, path: &syn::Path) -> String {
     )
 }
 
-/// `dyn A<X> + Send + 'a` → (canonical text, principal trait path without generics).
+/// `dyn A<X> + Send + 'a` → (canonical text, principal trait id: its canonical path
+/// and canonical generic arguments, `crate::A<crate::X>`).
 fn trait_object(scope: &ModuleScope, obj: &syn::TypeTraitObject) -> (String, Option<String>) {
     let mut principal = None;
     let mut parts = Vec::new();
@@ -302,10 +303,11 @@ fn trait_object(scope: &ModuleScope, obj: &syn::TypeTraitObject) -> (String, Opt
                     .segments
                     .last()
                     .is_some_and(|s| AUTO_TRAITS.contains(&s.ident.to_string().as_str()));
+                let full = format!("{path}{}", generics_text(scope, &t.path));
                 if !is_auto && principal.is_none() {
-                    principal = Some(path.clone());
+                    principal = Some(full.clone());
                 }
-                parts.push(format!("{path}{}", generics_text(scope, &t.path)));
+                parts.push(full);
             }
             other => parts.push(other.to_token_stream().to_string()),
         }

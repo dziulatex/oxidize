@@ -26,7 +26,11 @@ pub struct Tax;
 #[rust_service(implements = "App\\Tax\\TaxInterface")]
 impl Tax {
     pub fn rate(&self, country: String) -> f64 {
-        if country == "PL" { 0.23 } else { 0.0 }
+        if country == "PL" {
+            0.23
+        } else {
+            0.0
+        }
     }
 }
 
@@ -36,9 +40,17 @@ impl ServiceBackend for FakePhp {
     fn has(&self, id: &str) -> bool {
         matches!(id, "App\\Service\\Greeter" | "App\\Tax\\TaxInterface")
     }
-    fn call(&self, id: &str, _method: &str, args: Vec<Value>) -> Result<Value, oxidize::ServiceError> {
+    fn call(
+        &self,
+        id: &str,
+        _method: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, oxidize::ServiceError> {
         Ok(match id {
-            "App\\Service\\Greeter" => json!(format!("Hello, {}! (greeted by PHP)", args[0].as_str().unwrap())),
+            "App\\Service\\Greeter" => json!(format!(
+                "Hello, {}! (greeted by PHP)",
+                args[0].as_str().unwrap()
+            )),
             _ => json!("php-tax"),
         })
     }
@@ -67,10 +79,18 @@ fn native_implementation_wins_over_php() {
 fn rust_service_answers_for_its_interface_before_php() {
     let chain = ChainBackend::new(vec![&RustServices, &FakePhp]);
     let ctx = Ctx::new(&chain);
-    let rate: f64 = ctx.service("App\\Tax\\TaxInterface").unwrap().call("rate", ("PL",)).unwrap();
+    let rate: f64 = ctx
+        .service("App\\Tax\\TaxInterface")
+        .unwrap()
+        .call("rate", ("PL",))
+        .unwrap();
     assert_eq!(rate, 0.23);
     // Other ids still reach PHP.
-    let g: String = ctx.service("App\\Service\\Greeter").unwrap().call("greet", ("Bo",)).unwrap();
+    let g: String = ctx
+        .service("App\\Service\\Greeter")
+        .unwrap()
+        .call("greet", ("Bo",))
+        .unwrap();
     assert_eq!(g, "Hello, Bo! (greeted by PHP)");
 }
 
@@ -80,7 +100,10 @@ fn chain_reports_missing_ids_and_natives() {
     let ctx = Ctx::new(&chain);
     assert!(ctx.service("App\\Nope").is_err());
     assert!(ctx.native::<dyn Greeter>().is_none());
-    assert!(ctx.get::<GreeterService>().is_err(), "no native and no PHP service");
+    assert!(
+        ctx.get::<GreeterService>().is_err(),
+        "no native and no PHP service"
+    );
 }
 
 #[route("/inject/{name}")]
@@ -91,13 +114,25 @@ fn injected(name: String, #[inject] greeter: GreeterService) -> Result<String, H
 #[test]
 fn inject_resolves_typed_services_in_route_arguments() {
     use oxidize::registry::dispatch;
-    let req = || Request { params: [("name".to_string(), "Ann".to_string())].into(), ..Default::default() };
-    assert_eq!(dispatch("injected", req(), &FakePhp).unwrap().body, "Hello, Ann! (greeted by PHP)");
+    let req = || Request {
+        params: [("name".to_string(), "Ann".to_string())].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        dispatch("injected", req(), &FakePhp).unwrap().body,
+        "Hello, Ann! (greeted by PHP)"
+    );
     let natives = Natives::new().provide::<dyn Greeter>(|| Arc::new(RustGreeter));
     let chain = ChainBackend::new(vec![&natives, &FakePhp]);
-    assert_eq!(dispatch("injected", req(), &chain).unwrap().body, "Hello, Ann! (greeted by Rust)");
+    assert_eq!(
+        dispatch("injected", req(), &chain).unwrap().body,
+        "Hello, Ann! (greeted by Rust)"
+    );
     let missing = dispatch("injected", req(), &oxidize::NoServices).unwrap();
-    assert_eq!(missing.status, 500, "unresolvable service = 500, handler not run");
+    assert_eq!(
+        missing.status, 500,
+        "unresolvable service = 500, handler not run"
+    );
 }
 
 /// A backend bound to a thread, like the PHP one off its thread.
@@ -121,10 +156,18 @@ impl ServiceBackend for OffThread {
 fn unavailable_backend_reports_the_real_cause() {
     let chain = ChainBackend::new(vec![&RustServices, &OffThread]);
     let ctx = Ctx::new(&chain);
-    let err = ctx.service("App\\Service\\Greeter").err().unwrap().to_string();
+    let err = ctx
+        .service("App\\Service\\Greeter")
+        .err()
+        .unwrap()
+        .to_string();
     assert!(err.contains("PHP thread"), "{err}");
     assert!(!err.contains("not exposed"), "{err}");
     // Rust services still answer for their own ids.
-    let rate: f64 = ctx.service("App\\Tax\\TaxInterface").unwrap().call("rate", ("PL",)).unwrap();
+    let rate: f64 = ctx
+        .service("App\\Tax\\TaxInterface")
+        .unwrap()
+        .call("rate", ("PL",))
+        .unwrap();
     assert_eq!(rate, 0.23);
 }

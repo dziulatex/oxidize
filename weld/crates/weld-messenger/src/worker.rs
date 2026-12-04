@@ -173,10 +173,16 @@ impl Worker {
         o.limit.is_some_and(|l| stats.handled + stats.failed >= l)
             || o.failure_limit.is_some_and(|l| stats.failed >= l)
             || o.time_limit.is_some_and(|t| started.elapsed() >= t)
-            || o.memory_limit.is_some_and(|m| resident_memory().is_some_and(|r| r > m))
+            || o.memory_limit
+                .is_some_and(|m| resident_memory().is_some_and(|r| r > m))
     }
 
-    async fn handle(&self, envelope: Envelope, transport: &str, stats: &mut WorkerStats) -> Result<()> {
+    async fn handle(
+        &self,
+        envelope: Envelope,
+        transport: &str,
+        stats: &mut WorkerStats,
+    ) -> Result<()> {
         let receiver = self.messenger.transport(transport)?;
         let envelope = envelope.with(ReceivedStamp {
             transport_name: transport.to_owned(),
@@ -228,7 +234,10 @@ impl Worker {
     ) -> Result<()> {
         let first = &failures[0].error;
         let details = ErrorDetailsStamp::new(&first.class, first.code, &first.message);
-        if envelope.last::<ErrorDetailsStamp>().is_none_or(|p| !p.same_error(&details)) {
+        if envelope
+            .last::<ErrorDetailsStamp>()
+            .is_none_or(|p| !p.same_error(&details))
+        {
             envelope = envelope.with(details);
         }
         // what was received must not travel with the copy we send
@@ -253,7 +262,12 @@ impl Worker {
             let h = self.options.history_size;
             let retry = with_limited_history(envelope, DelayStamp::new(delay as i64), h);
             let retry = with_limited_history(retry, RedeliveryStamp::new(count), h);
-            tracing::warn!(transport, retry = count, delay_ms = delay, "sending for retry");
+            tracing::warn!(
+                transport,
+                retry = count,
+                delay_ms = delay,
+                "sending for retry"
+            );
             self.messenger.transport(transport)?.send(retry).await?;
             stats.retried += 1;
             return Ok(());
@@ -275,7 +289,11 @@ impl Worker {
             })
             .with(DelayStamp::new(0))
             .with(RedeliveryStamp::new(0));
-        tracing::info!(transport, failure_transport = failure, "sending to the failure transport");
+        tracing::info!(
+            transport,
+            failure_transport = failure,
+            "sending to the failure transport"
+        );
         self.messenger.transport(failure)?.send(envelope).await?;
         stats.sent_to_failure_transport += 1;
         Ok(())
@@ -291,7 +309,11 @@ pub fn with_limited_history<S: Stamp>(envelope: Envelope, stamp: S, size: usize)
     }
     let mut kept = vec![history[0].clone()];
     let tail = size.saturating_sub(2);
-    kept.extend(history[history.len().saturating_sub(tail)..].iter().cloned());
+    kept.extend(
+        history[history.len().saturating_sub(tail)..]
+            .iter()
+            .cloned(),
+    );
     kept.push(stamp);
     envelope
         .without_all::<S>()
@@ -309,8 +331,10 @@ async fn wait_for_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt()))
-        else {
+        let (Ok(mut term), Ok(mut int)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) else {
             return std::future::pending().await;
         };
         tokio::select! {

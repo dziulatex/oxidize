@@ -119,14 +119,24 @@ pub struct CommandArgs {
 
 impl CommandArgs {
     pub fn new(arguments: Map<String, Value>, options: Map<String, Value>) -> Self {
-        Self { arguments, options, output: Arc::default() }
+        Self {
+            arguments,
+            options,
+            output: Arc::default(),
+        }
     }
 
-    fn get<T: DeserializeOwned>(map: &Map<String, Value>, kind: &str, name: &str) -> Result<T, CommandError> {
+    fn get<T: DeserializeOwned>(
+        map: &Map<String, Value>,
+        kind: &str,
+        name: &str,
+    ) -> Result<T, CommandError> {
         let v = map.get(name).cloned().unwrap_or(Value::Null);
         // Console input is text: let "12" be read as a number.
         let v = match v {
-            Value::String(s) => serde_json::from_str::<T>(&s).or_else(|_| serde_json::from_value(Value::String(s))),
+            Value::String(s) => {
+                serde_json::from_str::<T>(&s).or_else(|_| serde_json::from_value(Value::String(s)))
+            }
             other => serde_json::from_value(other),
         };
         v.map_err(|e| CommandError(format!("Invalid {kind} \"{name}\": {e}")))
@@ -144,7 +154,10 @@ impl CommandArgs {
 
     /// Whether a flag option was given.
     pub fn flag(&self, name: &str) -> bool {
-        self.options.get(name).and_then(Value::as_bool).unwrap_or(false)
+        self.options
+            .get(name)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// Appends a line to the output.
@@ -156,7 +169,10 @@ impl CommandArgs {
 
     /// The output written so far.
     pub fn output(&self) -> String {
-        self.output.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        self.output
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 }
 
@@ -202,27 +218,52 @@ pub fn commands() -> Vec<&'static Command> {
 /// Names declared more than once.
 pub fn duplicate_commands() -> Vec<&'static str> {
     let all = commands();
-    let mut dups: Vec<_> = all.windows(2).filter(|w| w[0].name == w[1].name).map(|w| w[0].name).collect();
+    let mut dups: Vec<_> = all
+        .windows(2)
+        .filter(|w| w[0].name == w[1].name)
+        .map(|w| w[0].name)
+        .collect();
     dups.dedup();
     dups
 }
 
 /// Runs command `name` with `input` = `{"arguments": {..}, "options": {..}}`.
-pub fn run_command(name: &str, input: Value, backend: &dyn ServiceBackend) -> Result<CommandOutcome, String> {
+pub fn run_command(
+    name: &str,
+    input: Value,
+    backend: &dyn ServiceBackend,
+) -> Result<CommandOutcome, String> {
     let cmd = inventory::iter::<Command>
         .into_iter()
         .find(|c| c.name == name)
         .ok_or_else(|| format!("No Rust command named \"{name}\""))?;
-    let map = |key: &str| input.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
+    let map = |key: &str| {
+        input
+            .get(key)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    };
     let args = CommandArgs::new(map("arguments"), map("options"));
     let buffer = args.clone();
     let ctx = Ctx::new(backend);
     let result = catch_unwind(AssertUnwindSafe(|| (cmd.handler)(args, &ctx))).unwrap_or_else(|p| {
-        Err(CommandError(format!("Rust command \"{name}\" panicked: {}", crate::registry::panic_message(p.as_ref()))))
+        Err(CommandError(format!(
+            "Rust command \"{name}\" panicked: {}",
+            crate::registry::panic_message(p.as_ref())
+        )))
     });
     Ok(match result {
-        Ok(code) => CommandOutcome { code, output: buffer.output(), error: None },
-        Err(e) => CommandOutcome { code: 1, output: buffer.output(), error: Some(e.0) },
+        Ok(code) => CommandOutcome {
+            code,
+            output: buffer.output(),
+            error: None,
+        },
+        Err(e) => CommandOutcome {
+            code: 1,
+            output: buffer.output(),
+            error: Some(e.0),
+        },
     })
 }
 
@@ -232,19 +273,29 @@ mod tests {
     use serde_json::json;
 
     fn args(a: Value, o: Value) -> CommandArgs {
-        CommandArgs::new(a.as_object().cloned().unwrap(), o.as_object().cloned().unwrap())
+        CommandArgs::new(
+            a.as_object().cloned().unwrap(),
+            o.as_object().cloned().unwrap(),
+        )
     }
 
     #[test]
     fn typed_access_to_console_text() {
-        let a = args(json!({ "month": "12", "tags": ["a", "b"], "year": null }), json!({ "format": "json", "shout": true }));
+        let a = args(
+            json!({ "month": "12", "tags": ["a", "b"], "year": null }),
+            json!({ "format": "json", "shout": true }),
+        );
         assert_eq!(a.argument::<u32>("month").unwrap(), 12);
         assert_eq!(a.argument::<String>("month").unwrap(), "12");
         assert_eq!(a.argument::<Vec<String>>("tags").unwrap(), ["a", "b"]);
         assert_eq!(a.argument::<Option<u32>>("year").unwrap(), None);
         assert_eq!(a.option::<String>("format").unwrap(), "json");
         assert!(a.flag("shout") && !a.flag("quiet"));
-        assert!(a.argument::<u32>("tags").unwrap_err().0.starts_with("Invalid argument \"tags\""));
+        assert!(a
+            .argument::<u32>("tags")
+            .unwrap_err()
+            .0
+            .starts_with("Invalid argument \"tags\""));
         a.writeln("one");
         a.clone().writeln("two");
         assert_eq!(a.output(), "one\ntwo\n");
@@ -254,6 +305,9 @@ mod tests {
     fn exit_codes() {
         assert_eq!(3.into_exit_code(), Ok(3));
         assert_eq!(().into_exit_code(), Ok(0));
-        assert_eq!(Err::<i32, _>("bad").into_exit_code(), Err(CommandError("bad".into())));
+        assert_eq!(
+            Err::<i32, _>("bad").into_exit_code(),
+            Err(CommandError("bad".into()))
+        );
     }
 }

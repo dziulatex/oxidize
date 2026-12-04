@@ -11,7 +11,10 @@ use std::collections::BTreeMap;
 pub fn run(route_name: &str, req: Request, backend: &dyn ServiceBackend) -> Response {
     let mut all = listeners::listeners();
     all.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.name.cmp(b.name)));
-    for l in all.iter().filter(|l| matches!(l.handler, ListenerFn::Request(_))) {
+    for l in all
+        .iter()
+        .filter(|l| matches!(l.handler, ListenerFn::Request(_)))
+    {
         match listeners::on_request(l.name, &req, backend) {
             Ok(Some(res)) => return response_listeners(&all, req, res, backend),
             Ok(None) => {}
@@ -32,8 +35,18 @@ fn response_listeners(
     backend: &dyn ServiceBackend,
 ) -> Response {
     let mut res = res;
-    for l in all.iter().filter(|l| matches!(l.handler, ListenerFn::Response(_))) {
-        match listeners::on_response(l.name, ResponseEvent { request: req.clone(), response: res.clone() }, backend) {
+    for l in all
+        .iter()
+        .filter(|l| matches!(l.handler, ListenerFn::Response(_)))
+    {
+        match listeners::on_response(
+            l.name,
+            ResponseEvent {
+                request: req.clone(),
+                response: res.clone(),
+            },
+            backend,
+        ) {
             Ok(next) => res = next,
             Err(e) => return error_response(&e),
         }
@@ -43,8 +56,9 @@ fn response_listeners(
 
 /// A generic 500; the detail goes to stderr (the PHP/server log), not to the client.
 pub fn error_response(message: &str) -> Response {
-    eprintln!("oxidize: {message}");
-    Response::new(500, r#"{"error":"Internal Server Error"}"#).with_header("content-type", "application/json")
+    crate::log::error(message);
+    Response::new(500, r#"{"error":"Internal Server Error"}"#)
+        .with_header("content-type", "application/json")
 }
 
 /// Matches `path` against a route pattern; `{name}` captures one segment.
@@ -76,7 +90,9 @@ fn percent_decode_segment(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+            if let Ok(v) =
+                u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16)
+            {
                 out.push(v);
                 i += 3;
                 continue;
@@ -91,7 +107,8 @@ fn percent_decode_segment(s: &str) -> String {
 fn method_allowed(route: &Route, method: &str) -> bool {
     route.methods.is_empty()
         || route.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
-        || (method.eq_ignore_ascii_case("HEAD") && route.methods.iter().any(|m| m.eq_ignore_ascii_case("GET")))
+        || (method.eq_ignore_ascii_case("HEAD")
+            && route.methods.iter().any(|m| m.eq_ignore_ascii_case("GET")))
 }
 
 /// The fast route for a request, if any: routes marked `fast`, method allowed,
@@ -101,5 +118,10 @@ pub fn match_fast(method: &str, path: &str) -> Option<(&'static Route, BTreeMap<
         .into_iter()
         .filter(|r| r.fast && method_allowed(r, method))
         .filter_map(|r| match_path(r.path, path).map(|params| (r, params)))
-        .max_by_key(|(r, _)| r.path.split('/').filter(|seg| !seg.starts_with('{')).count())
+        .max_by_key(|(r, _)| {
+            r.path
+                .split('/')
+                .filter(|seg| !seg.starts_with('{'))
+                .count()
+        })
 }

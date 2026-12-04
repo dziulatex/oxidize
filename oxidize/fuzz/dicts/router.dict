@@ -1,0 +1,11 @@
+# Router paths and header tokens (see fuzz_targets/router.rs).
+oxidize="_oxidize"
+oxidize_enc="%5Foxidize"
+front="index.php/"
+rust="rust/"
+hello="rust/hello/"
+admin="rust/admin"
+items="rust/items/1"
+dot="."
+underscore="_"
+xox="x-oxidize-"

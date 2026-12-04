@@ -1,0 +1,58 @@
+# Copy to .github/workflows/ in your app: builds the extension in rust/ for each PHP
+# target on x86_64 and arm64 and uploads the .so files (with SHA256SUMS) as artifacts.
+# On a v* tag it also attaches them to the GitHub release of that tag.
+name: PHP extension
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Extension (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      # Pin a release tag (or a commit) of Oxidize instead of main.
+      - uses: dziulatex/oxidize/.github/actions/build-extension@main
+        with:
+          crate: rust
+          # The PHP your production image runs: php:8.4-fpm -> 8.4, FrankenPHP -> 8.4-zts,
+          # php:8.4-fpm-alpine -> 8.4-alpine.
+          targets: 8.4 8.4-zts
+          cargo-args: --locked
+          # Pull the published builder images instead of building them (faster):
+          # image: ghcr.io/dziulatex/oxidize-builder
+          # tag-prefix: 0.1.0-
+          artifact-name: php-extension-${{ matrix.runner }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: php-extension-*
+          path: dist
+      - name: Attach the .so files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          # One SHA256SUMS over every architecture.
+          find . -name SHA256SUMS -delete
+          mv ./*/*.so .
+          sha256sum -- *.so > SHA256SUMS
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber -- *.so SHA256SUMS

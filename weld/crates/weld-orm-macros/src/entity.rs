@@ -6,12 +6,37 @@ use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Error, Fields, Ident, Result, Type};
 
 enum Member {
-    Column { ident: Ident, ty: Type, attr: ColumnAttr, id: bool },
-    Embedded { ident: Ident, ty: Type, prefix: Option<String> },
-    ToOne { ident: Ident, target: Type, attr: AssocAttr, kind: Kind },
-    InverseOne { ident: Ident, target: Type, attr: AssocAttr },
-    Many { ident: Ident, target: Type, attr: AssocAttr, kind: Kind },
-    Transient { ident: Ident },
+    Column {
+        ident: Ident,
+        ty: Type,
+        attr: ColumnAttr,
+        id: bool,
+    },
+    Embedded {
+        ident: Ident,
+        ty: Type,
+        prefix: Option<String>,
+    },
+    ToOne {
+        ident: Ident,
+        target: Type,
+        attr: AssocAttr,
+        kind: Kind,
+    },
+    InverseOne {
+        ident: Ident,
+        target: Type,
+        attr: AssocAttr,
+    },
+    Many {
+        ident: Ident,
+        target: Type,
+        attr: AssocAttr,
+        kind: Kind,
+    },
+    Transient {
+        ident: Ident,
+    },
 }
 
 fn name_of(ident: &Ident) -> String {
@@ -38,10 +63,16 @@ fn strip_option(ty: &Type) -> &Type {
 
 fn members(input: &DeriveInput) -> Result<Vec<Member>> {
     let Data::Struct(s) = &input.data else {
-        return Err(Error::new_spanned(input, "#[derive(Entity)] needs a struct"));
+        return Err(Error::new_spanned(
+            input,
+            "#[derive(Entity)] needs a struct",
+        ));
     };
     let Fields::Named(fields) = &s.fields else {
-        return Err(Error::new_spanned(input, "#[derive(Entity)] needs named fields"));
+        return Err(Error::new_spanned(
+            input,
+            "#[derive(Entity)] needs named fields",
+        ));
     };
     let mut out = Vec::new();
     for f in &fields.named {
@@ -55,15 +86,38 @@ fn members(input: &DeriveInput) -> Result<Vec<Member>> {
                 Kind::OneToMany | Kind::ManyToMany => ("Collection", false),
             };
             let target = generic_of(&ty, wrapper).cloned().ok_or_else(|| {
-                Error::new_spanned(&ty, format!("#[{}] expects a field of type {wrapper}<Target>", kind.attr()))
+                Error::new_spanned(
+                    &ty,
+                    format!(
+                        "#[{}] expects a field of type {wrapper}<Target>",
+                        kind.attr()
+                    ),
+                )
             })?;
             if kind == Kind::OneToMany && attr.mapped_by.is_none() {
-                return Err(Error::new_spanned(&ident, "#[one_to_many] needs mapped_by = \"..\""));
+                return Err(Error::new_spanned(
+                    &ident,
+                    "#[one_to_many] needs mapped_by = \"..\"",
+                ));
             }
             out.push(match (kind, inverse_one) {
-                (_, true) => Member::InverseOne { ident, target, attr },
-                (Kind::ManyToOne | Kind::OneToOne, _) => Member::ToOne { ident, target, attr, kind },
-                _ => Member::Many { ident, target, attr, kind },
+                (_, true) => Member::InverseOne {
+                    ident,
+                    target,
+                    attr,
+                },
+                (Kind::ManyToOne | Kind::OneToOne, _) => Member::ToOne {
+                    ident,
+                    target,
+                    attr,
+                    kind,
+                },
+                _ => Member::Many {
+                    ident,
+                    target,
+                    attr,
+                    kind,
+                },
             });
         } else if let Some(prefix) = embedded_attr(&f.attrs)? {
             let prefix = match prefix {
@@ -73,7 +127,12 @@ fn members(input: &DeriveInput) -> Result<Vec<Member>> {
             out.push(Member::Embedded { ident, ty, prefix });
         } else if has(&f.attrs, "column") || has(&f.attrs, "id") {
             let attr = column_attr(&f.attrs)?;
-            out.push(Member::Column { ident, ty, attr, id: has(&f.attrs, "id") });
+            out.push(Member::Column {
+                ident,
+                ty,
+                attr,
+                id: has(&f.attrs, "id"),
+            });
         } else {
             out.push(Member::Transient { ident });
         }
@@ -95,29 +154,50 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
     let ea = entity_attr(&input.attrs)?;
     let table = ea.table.clone().unwrap_or_else(|| snake(&name_str));
     let members = members(&input)?;
-    let ids: Vec<_> = members.iter().filter(|m| matches!(m, Member::Column { id: true, .. })).collect();
-    let [Member::Column { ident: id_ident, ty: id_ty, attr: id_attr, .. }] = ids.as_slice() else {
-        return Err(Error::new_spanned(name, "an entity needs exactly one #[id] field (composite identifiers are not supported)"));
+    let ids: Vec<_> = members
+        .iter()
+        .filter(|m| matches!(m, Member::Column { id: true, .. }))
+        .collect();
+    let [Member::Column {
+        ident: id_ident,
+        ty: id_ty,
+        attr: id_attr,
+        ..
+    }] = ids.as_slice()
+    else {
+        return Err(Error::new_spanned(
+            name,
+            "an entity needs exactly one #[id] field (composite identifiers are not supported)",
+        ));
     };
     let id_name = name_of(id_ident);
     let id_type = column_type(strip_option(id_ty), id_attr)?;
-    let gen = generated_attr(
-        &match &input.data {
-            Data::Struct(s) => s.fields.iter().find(|f| f.ident.as_ref() == Some(id_ident)).map(|f| f.attrs.clone()).unwrap_or_default(),
-            _ => Vec::new(),
-        },
-    )?;
+    let gen = generated_attr(&match &input.data {
+        Data::Struct(s) => s
+            .fields
+            .iter()
+            .find(|f| f.ident.as_ref() == Some(id_ident))
+            .map(|f| f.attrs.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    })?;
     let (generator, sequence) = match &gen {
         None => (quote!(None), quote!(None)),
         Some(g) => {
-            let gen_ident = format_ident!("{}", match g.strategy.as_str() {
-                "identity" => "Identity",
-                "sequence" => "Sequence",
-                "uuid" => "Uuid",
-                _ => "None",
-            });
+            let gen_ident = format_ident!(
+                "{}",
+                match g.strategy.as_str() {
+                    "identity" => "Identity",
+                    "sequence" => "Sequence",
+                    "uuid" => "Uuid",
+                    _ => "None",
+                }
+            );
             let seq = if g.strategy == "sequence" {
-                let n = g.sequence_name.clone().unwrap_or_else(|| format!("{table}_{id_name}_seq"));
+                let n = g
+                    .sequence_name
+                    .clone()
+                    .unwrap_or_else(|| format!("{table}_{id_name}_seq"));
                 quote!(Some(::weld_orm::metadata::SequenceDefinition { name: #n.into(), allocation_size: 1, initial_value: 1 }))
             } else {
                 quote!(None)
@@ -143,7 +223,12 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
 
     for m in &members {
         match m {
-            Member::Column { ident, ty, attr, id } => {
+            Member::Column {
+                ident,
+                ty,
+                attr,
+                id,
+            } => {
                 let field = name_of(ident);
                 let column = attr.name.clone().unwrap_or_else(|| field.clone());
                 let dt = column_type(ty, attr)?;
@@ -151,7 +236,12 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                     Some(b) => quote!(#b),
                     None => quote!(<#ty as ::weld_orm::DbValue>::NULLABLE),
                 };
-                let (unique, length, precision, scale) = (attr.unique, opt_u32(attr.length), opt_u32(attr.precision), opt_u32(attr.scale));
+                let (unique, length, precision, scale) = (
+                    attr.unique,
+                    opt_u32(attr.length),
+                    opt_u32(attr.precision),
+                    opt_u32(attr.scale),
+                );
                 field_pushes.push(quote! {{
                     let mut f = ::weld_orm::metadata::FieldMapping::new(#field, #column, #dt);
                     f.nullable = #nullable; f.unique = #unique; f.length = #length;
@@ -185,18 +275,38 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                     });
                 });
                 to_cols.push(quote!(::weld_orm::Embeddable::to_values(&self.#ident, &mut v);));
-                from_cols.push(quote!(let #ident = <#ty as ::weld_orm::Embeddable>::from_values(&mut it)?;));
+                from_cols.push(
+                    quote!(let #ident = <#ty as ::weld_orm::Embeddable>::from_values(&mut it)?;),
+                );
                 inits.push(quote!(#ident));
             }
-            Member::ToOne { ident, target, attr, kind } => {
+            Member::ToOne {
+                ident,
+                target,
+                attr,
+                kind,
+            } => {
                 let field = name_of(ident);
                 let tname = type_name(target).unwrap_or_default();
-                let jc = attr.join_column.clone().unwrap_or_else(|| format!("{field}_id"));
-                let rc = attr.referenced_column.clone().unwrap_or_else(|| "id".into());
+                let jc = attr
+                    .join_column
+                    .clone()
+                    .unwrap_or_else(|| format!("{field}_id"));
+                let rc = attr
+                    .referenced_column
+                    .clone()
+                    .unwrap_or_else(|| "id".into());
                 let nullable = attr.nullable.unwrap_or(true);
                 let unique = attr.unique.unwrap_or(*kind == Kind::OneToOne);
                 let on_delete = opt_str(&attr.on_delete);
-                let kind_ident = format_ident!("{}", if *kind == Kind::OneToOne { "OneToOne" } else { "ManyToOne" });
+                let kind_ident = format_ident!(
+                    "{}",
+                    if *kind == Kind::OneToOne {
+                        "OneToOne"
+                    } else {
+                        "ManyToOne"
+                    }
+                );
                 let inversed = opt_str(&attr.inversed_by);
                 let cascade = &attr.cascade;
                 assoc_defs.push(quote! {
@@ -219,7 +329,17 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                 typed_fields.push(quote!(pub #ident: ::weld_orm::Assoc<#name, #target>));
                 typed_inits.push(quote!(#ident: ::weld_orm::Assoc::new(#field)));
             }
-            Member::InverseOne { ident, target, attr } | Member::Many { ident, target, attr, .. } => {
+            Member::InverseOne {
+                ident,
+                target,
+                attr,
+            }
+            | Member::Many {
+                ident,
+                target,
+                attr,
+                ..
+            } => {
                 let field = name_of(ident);
                 let tname = type_name(target).unwrap_or_default();
                 let kind = match m {
@@ -227,15 +347,27 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                     _ => Kind::OneToOne,
                 };
                 let owning = kind == Kind::ManyToMany && attr.mapped_by.is_none();
-                let kind_ident = format_ident!("{}", match kind {
-                    Kind::OneToMany => "OneToMany",
-                    Kind::ManyToMany => "ManyToMany",
-                    _ => "OneToOne",
-                });
+                let kind_ident = format_ident!(
+                    "{}",
+                    match kind {
+                        Kind::OneToMany => "OneToMany",
+                        Kind::ManyToMany => "ManyToMany",
+                        _ => "OneToOne",
+                    }
+                );
                 let join_table = if owning {
-                    let jt = attr.join_table.clone().unwrap_or_else(|| format!("{}_{}", snake(&name_str), snake(&tname)));
-                    let a = attr.join_column.clone().unwrap_or_else(|| format!("{}_id", snake(&name_str)));
-                    let b = attr.inverse_join_column.clone().unwrap_or_else(|| format!("{}_id", snake(&tname)));
+                    let jt = attr
+                        .join_table
+                        .clone()
+                        .unwrap_or_else(|| format!("{}_{}", snake(&name_str), snake(&tname)));
+                    let a = attr
+                        .join_column
+                        .clone()
+                        .unwrap_or_else(|| format!("{}_id", snake(&name_str)));
+                    let b = attr
+                        .inverse_join_column
+                        .clone()
+                        .unwrap_or_else(|| format!("{}_id", snake(&tname)));
                     quote!(Some(::weld_orm::metadata::JoinTable {
                         name: #jt.into(),
                         join_columns: vec![::weld_orm::metadata::JoinColumn { name: #a.into(), referenced_column: "id".into(), nullable: false, unique: false, on_delete: Some("CASCADE".into()) }],
@@ -246,7 +378,11 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                 };
                 let mapped = opt_str(&attr.mapped_by);
                 let inversed = opt_str(&attr.inversed_by);
-                let order_by: Vec<_> = attr.order_by.iter().map(|(f, d)| quote!((#f.to_string(), #d.to_string()))).collect();
+                let order_by: Vec<_> = attr
+                    .order_by
+                    .iter()
+                    .map(|(f, d)| quote!((#f.to_string(), #d.to_string())))
+                    .collect();
                 let cascade = &attr.cascade;
                 let orphan = attr.orphan_removal;
                 assoc_defs.push(quote! {
@@ -259,9 +395,21 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                 });
                 let acc = format_ident!("__weld_orm_{}", name_of(ident));
                 let (container, loader, init) = match kind {
-                    Kind::OneToMany => (quote!(::weld_orm::Collection<#target>), quote!(load_one_to_many), quote!(::weld_orm::Collection::unloaded())),
-                    Kind::ManyToMany => (quote!(::weld_orm::Collection<#target>), quote!(load_many_to_many), quote!(::weld_orm::Collection::unloaded())),
-                    _ => (quote!(::weld_orm::InverseRef<#target>), quote!(load_inverse_one_to_one), quote!(::std::default::Default::default())),
+                    Kind::OneToMany => (
+                        quote!(::weld_orm::Collection<#target>),
+                        quote!(load_one_to_many),
+                        quote!(::weld_orm::Collection::unloaded()),
+                    ),
+                    Kind::ManyToMany => (
+                        quote!(::weld_orm::Collection<#target>),
+                        quote!(load_many_to_many),
+                        quote!(::weld_orm::Collection::unloaded()),
+                    ),
+                    _ => (
+                        quote!(::weld_orm::InverseRef<#target>),
+                        quote!(load_inverse_one_to_one),
+                        quote!(::std::default::Default::default()),
+                    ),
                 };
                 inits.push(quote!(#ident: #init));
                 accessors.push(quote!(fn #acc(e: &mut #name) -> &mut #container { &mut e.#ident }));
@@ -272,7 +420,9 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                 typed_fields.push(quote!(pub #ident: ::weld_orm::Assoc<#name, #target>));
                 typed_inits.push(quote!(#ident: ::weld_orm::Assoc::new(#field)));
             }
-            Member::Transient { ident } => inits.push(quote!(#ident: ::std::default::Default::default())),
+            Member::Transient { ident } => {
+                inits.push(quote!(#ident: ::std::default::Default::default()))
+            }
         }
     }
 

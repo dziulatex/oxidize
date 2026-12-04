@@ -32,7 +32,8 @@ pub struct JsonSink(pub Option<Value>);
 
 impl ResultSink for JsonSink {
     fn put(&mut self, value: &dyn erased_serde::Serialize) -> Result<(), String> {
-        self.0 = Some(serde_json::to_value(value).map_err(|e| format!("result encoding failed: {e}"))?);
+        self.0 =
+            Some(serde_json::to_value(value).map_err(|e| format!("result encoding failed: {e}"))?);
         Ok(())
     }
 }
@@ -45,7 +46,10 @@ pub trait ArgSource {
         self.len() == 0
     }
     /// A deserializer for argument `i` (each argument is taken at most once).
-    fn deserializer<'a>(&'a mut self, i: usize) -> Option<Box<dyn erased_serde::Deserializer<'a> + 'a>>;
+    fn deserializer<'a>(
+        &'a mut self,
+        i: usize,
+    ) -> Option<Box<dyn erased_serde::Deserializer<'a> + 'a>>;
 
     /// Argument `i` as a host value read without type-erased dispatch per
     /// value (see [`crate::tree`]); preferred over `deserializer` when given.
@@ -61,7 +65,10 @@ impl ArgSource for JsonArgs {
     fn len(&self) -> usize {
         self.0.len()
     }
-    fn deserializer<'a>(&'a mut self, i: usize) -> Option<Box<dyn erased_serde::Deserializer<'a> + 'a>> {
+    fn deserializer<'a>(
+        &'a mut self,
+        i: usize,
+    ) -> Option<Box<dyn erased_serde::Deserializer<'a> + 'a>> {
         let v = self.0.get_mut(i)?.take();
         Some(Box::new(<dyn erased_serde::Deserializer>::erase(v)))
     }
@@ -92,7 +99,11 @@ pub fn rust_services() -> Vec<&'static RustService> {
 /// Interfaces implemented by more than one Rust service (a configuration error).
 pub fn duplicate_interfaces() -> Vec<&'static str> {
     let all = rust_services();
-    let mut d: Vec<_> = all.windows(2).filter(|w| w[0].implements == w[1].implements).map(|w| w[0].implements).collect();
+    let mut d: Vec<_> = all
+        .windows(2)
+        .filter(|w| w[0].implements == w[1].implements)
+        .map(|w| w[0].implements)
+        .collect();
     d.dedup();
     d
 }
@@ -137,18 +148,29 @@ pub fn call_service_into(
         .ok_or_else(|| format!("Rust service {} has no method {method}()", svc.rust_type))?;
     let ctx = Ctx::new(backend);
     catch_unwind(AssertUnwindSafe(|| (m.func)(args, &ctx, out))).unwrap_or_else(|p| {
-        Err(format!("{}::{method}() panicked: {}", svc.rust_type, crate::registry::panic_message(p.as_ref())))
+        Err(format!(
+            "{}::{method}() panicked: {}",
+            svc.rust_type,
+            crate::registry::panic_message(p.as_ref())
+        ))
     })
 }
 
 /// Decodes argument `i` of a call; used by generated code.
 #[doc(hidden)]
-pub fn arg<T: serde::de::DeserializeOwned>(args: &mut dyn ArgSource, i: usize, name: &str) -> Result<T, String> {
+pub fn arg<T: serde::de::DeserializeOwned>(
+    args: &mut dyn ArgSource,
+    i: usize,
+    name: &str,
+) -> Result<T, String> {
     if let Some(node) = args.node(i) {
-        return T::deserialize(crate::tree::NodeDeserializer(node)).map_err(|e| format!("argument ${name}: {e}"));
+        return T::deserialize(crate::tree::NodeDeserializer::new(node))
+            .map_err(|e| format!("argument ${name}: {e}"));
     }
     match args.deserializer(i) {
-        Some(mut d) => erased_serde::deserialize::<T>(&mut *d).map_err(|e| format!("argument ${name}: {e}")),
+        Some(mut d) => {
+            erased_serde::deserialize::<T>(&mut *d).map_err(|e| format!("argument ${name}: {e}"))
+        }
         // Missing trailing arguments behave like null (Option<T> = None).
         None => serde_json::from_value(Value::Null).map_err(|e| format!("argument ${name}: {e}")),
     }
@@ -202,13 +224,17 @@ pub struct RustServices;
 
 impl ServiceBackend for RustServices {
     fn has(&self, id: &str) -> bool {
-        inventory::iter::<RustService>.into_iter().any(|s| s.implements == id)
+        inventory::iter::<RustService>
+            .into_iter()
+            .any(|s| s.implements == id)
     }
     fn call(&self, id: &str, method: &str, args: Vec<Value>) -> Result<Value, crate::ServiceError> {
-        call_service(id, method, args, &crate::NoServices).map_err(|message| crate::ServiceError::Call {
-            id: id.into(),
-            method: method.into(),
-            message,
+        call_service(id, method, args, &crate::NoServices).map_err(|message| {
+            crate::ServiceError::Call {
+                id: id.into(),
+                method: method.into(),
+                message,
+            }
         })
     }
 }

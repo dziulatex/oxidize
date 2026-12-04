@@ -50,7 +50,10 @@ impl ServiceBackend for Logger {
 
 #[test]
 fn handlers_are_listed_with_message_class() {
-    let list: Vec<_> = message_handlers().iter().map(|h| (h.name, h.message)).collect();
+    let list: Vec<_> = message_handlers()
+        .iter()
+        .map(|h| (h.name, h.message))
+        .collect();
     assert_eq!(
         list,
         [
@@ -64,7 +67,10 @@ fn handlers_are_listed_with_message_class() {
 
 #[test]
 fn result_value_is_returned() {
-    assert_eq!(dispatch_message("resize", json!({"width": 3, "height": 4}), &NoServices), Ok(json!(12)));
+    assert_eq!(
+        dispatch_message("resize", json!({"width": 3, "height": 4}), &NoServices),
+        Ok(json!(12))
+    );
 }
 
 #[test]
@@ -76,13 +82,23 @@ fn handler_error_is_returned() {
 #[test]
 fn undecodable_message_names_the_class() {
     let e = dispatch_message("resize", json!({"width": "x"}), &NoServices).unwrap_err();
-    assert!(e.0.starts_with("Cannot decode message App\\Message\\Resize:"), "{}", e.0);
+    assert!(
+        e.0.starts_with("Cannot decode message App\\Message\\Resize:"),
+        "{}",
+        e.0
+    );
 }
 
 #[test]
 fn unit_handler_returns_null_and_ctx_reaches_services() {
-    assert_eq!(dispatch_message("ping_unit", json!({}), &NoServices), Ok(Value::Null));
-    assert_eq!(dispatch_message("ping_logger", json!({}), &Logger), Ok(Value::Null));
+    assert_eq!(
+        dispatch_message("ping_unit", json!({}), &NoServices),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        dispatch_message("ping_logger", json!({}), &Logger),
+        Ok(Value::Null)
+    );
     let e = dispatch_message("ping_logger", json!({}), &NoServices).unwrap_err();
     assert!(e.0.contains("not exposed to Rust"), "{}", e.0);
 }
@@ -90,7 +106,10 @@ fn unit_handler_returns_null_and_ctx_reaches_services() {
 #[test]
 fn panic_and_unknown_handler_become_errors() {
     let e = dispatch_message("boom", json!({}), &NoServices).unwrap_err();
-    assert_eq!(e.0, "Rust message handler \"boom\" panicked: handler exploded");
+    assert_eq!(
+        e.0,
+        "Rust message handler \"boom\" panicked: handler exploded"
+    );
     let e = dispatch_message("nope", json!({}), &NoServices).unwrap_err();
     assert_eq!(e.0, "No Rust message handler named \"nope\"");
 }

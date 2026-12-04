@@ -24,7 +24,12 @@ fn same_as_json_path<T: Serialize>(x: &T) -> Result<(), TestCaseError> {
     match (via_json(x), to_zval(x).map_err(|e| e.0)) {
         (Ok(a), Ok(b)) => prop_assert_eq!(dump(&a), dump(&b)),
         (Err(a), Err(b)) => prop_assert_eq!(a, b),
-        (a, b) => prop_assert!(false, "JSON path {:?}, direct {:?}", a.map(|z| dump(&z)), b.map(|z| dump(&z))),
+        (a, b) => prop_assert!(
+            false,
+            "JSON path {:?}, direct {:?}",
+            a.map(|z| dump(&z)),
+            b.map(|z| dump(&z))
+        ),
     }
     Ok(())
 }
@@ -35,7 +40,9 @@ fn json_value() -> impl Strategy<Value = Value> {
         any::<bool>().prop_map(Value::Bool),
         any::<i64>().prop_map(|i| json!(i)),
         any::<u64>().prop_map(|u| json!(u)),
-        any::<f64>().prop_filter_map("finite", Number::from_f64).prop_map(Value::Number),
+        any::<f64>()
+            .prop_filter_map("finite", Number::from_f64)
+            .prop_map(Value::Number),
         ".{0,4}".prop_map(Value::String),
     ];
     leaf.prop_recursive(4, 80, 8, |inner| {
@@ -57,17 +64,22 @@ fn json_values_build_the_same_php_value() {
 /// list, u64 above i64::MAX became a float.
 fn as_php_sees_it(v: &Value) -> Value {
     match v {
-        Value::Number(n) if n.as_i64().is_none() && n.as_u64().is_some() => json!(n.as_u64().unwrap() as f64),
+        Value::Number(n) if n.as_i64().is_none() && n.as_u64().is_some() => {
+            json!(n.as_u64().unwrap() as f64)
+        }
         Value::Array(items) => Value::Array(items.iter().map(as_php_sees_it).collect()),
         Value::Object(m) => {
-            let list = m
-                .keys()
-                .enumerate()
-                .all(|(i, k)| matches!(ArrayKey::from(k.as_str()), ArrayKey::Long(n) if n == i as i64));
+            let list = m.keys().enumerate().all(
+                |(i, k)| matches!(ArrayKey::from(k.as_str()), ArrayKey::Long(n) if n == i as i64),
+            );
             if list {
                 Value::Array(m.values().map(as_php_sees_it).collect())
             } else {
-                Value::Object(m.iter().map(|(k, v)| (k.clone(), as_php_sees_it(v))).collect())
+                Value::Object(
+                    m.iter()
+                        .map(|(k, v)| (k.clone(), as_php_sees_it(v)))
+                        .collect(),
+                )
             }
         }
         other => other.clone(),
@@ -78,7 +90,10 @@ fn as_php_sees_it(v: &Value) -> Value {
 fn values_round_trip_through_php() {
     check(500, json_value(), |v| {
         let z = to_zval(&v).unwrap();
-        prop_assert_eq!(Value::deserialize(deserializer(&z)).unwrap(), as_php_sees_it(&v));
+        prop_assert_eq!(
+            Value::deserialize(deserializer(&z)).unwrap(),
+            as_php_sees_it(&v)
+        );
         Ok(())
     });
 }
@@ -209,9 +224,21 @@ fn e() -> impl Strategy<Value = E> {
 }
 
 fn row() -> impl Strategy<Value = Row> {
-    let wide_ints = prop_oneof![(-5i128..5), any::<i64>().prop_map(i128::from), any::<u64>().prop_map(i128::from), any::<i128>()];
+    let wide_ints = prop_oneof![
+        (-5i128..5),
+        any::<i64>().prop_map(i128::from),
+        any::<u64>().prop_map(i128::from),
+        any::<i128>()
+    ];
     let wide_uints = prop_oneof![(0u128..5), any::<u64>().prop_map(u128::from), any::<u128>()];
-    let numbers = (any::<u64>(), wide_ints, wide_uints, any::<f32>(), any::<f64>(), any::<char>());
+    let numbers = (
+        any::<u64>(),
+        wide_ints,
+        wide_uints,
+        any::<f32>(),
+        any::<f64>(),
+        any::<char>(),
+    );
     let rest = (
         ".{0,4}",
         proptest::option::of(any::<i32>()),
@@ -223,25 +250,27 @@ fn row() -> impl Strategy<Value = Row> {
         prop::collection::vec(proptest::option::of(prop::collection::vec(e(), 0..3)), 0..3),
         any::<i64>(),
     );
-    (numbers, rest).prop_map(|((a, b, c, f, d, ch), (s, o, raw, e, t, seven, keys, nested, nt))| Row {
-        a,
-        b,
-        c,
-        f,
-        d,
-        ch,
-        s,
-        o,
-        raw: Raw(raw),
-        e,
-        t,
-        unit: (),
-        us: Unit,
-        nt: Newtype(nt),
-        seven,
-        keys: Keys(keys),
-        nested,
-    })
+    (numbers, rest).prop_map(
+        |((a, b, c, f, d, ch), (s, o, raw, e, t, seven, keys, nested, nt))| Row {
+            a,
+            b,
+            c,
+            f,
+            d,
+            ch,
+            s,
+            o,
+            raw: Raw(raw),
+            e,
+            t,
+            unit: (),
+            us: Unit,
+            nt: Newtype(nt),
+            seven,
+            keys: Keys(keys),
+            nested,
+        },
+    )
 }
 
 #[test]
@@ -260,7 +289,10 @@ fn edge_values() {
         let v: Value = Value::deserialize(deserializer(&z)).unwrap();
         assert_eq!(v, json!([u64::MAX as f64, null, null, -0.0, i64::MIN]));
         assert_eq!(to_zval(&u128::MAX).unwrap_err().0, "number out of range");
-        assert_eq!(to_zval(&Keys(vec![(K::Bytes, 1)])).unwrap_err().0, "key must be a string");
+        assert_eq!(
+            to_zval(&Keys(vec![(K::Bytes, 1)])).unwrap_err().0,
+            "key must be a string"
+        );
     });
 }
 
@@ -292,16 +324,24 @@ impl Serialize for Wide {
 #[test]
 fn struct_fields_beyond_the_prepared_ones_and_numeric_names() {
     php(|| {
-        let mut names: Vec<&'static str> = (0..100).map(|i| &*Box::leak(format!("f{i}").into_boxed_str())).collect();
+        let mut names: Vec<&'static str> = (0..100)
+            .map(|i| &*Box::leak(format!("f{i}").into_boxed_str()))
+            .collect();
         names[3] = "7";
         names[4] = "-1";
         names[5] = "07";
         names[99] = "7x";
         let wide = Wide(names, 3);
-        assert_eq!(dump(&to_zval(&wide).unwrap()), dump(&via_json(&wide).unwrap()));
+        assert_eq!(
+            dump(&to_zval(&wide).unwrap()),
+            dump(&via_json(&wide).unwrap())
+        );
         let mut emitted = ZvalSink::default();
         oxidize::services::emit(&mut emitted, &wide).unwrap();
-        assert_eq!(dump(&emitted.into_zval().unwrap()), dump(&via_json(&wide).unwrap()));
+        assert_eq!(
+            dump(&emitted.into_zval().unwrap()),
+            dump(&via_json(&wide).unwrap())
+        );
     });
 }
 
@@ -313,13 +353,19 @@ fn the_sink_reports_encoding_errors_like_the_json_sink() {
         let mut js = oxidize::services::JsonSink::default();
         let (a, b) = (zs.put(&bad).unwrap_err(), js.put(&bad).unwrap_err());
         assert_eq!(a, b);
-        assert_eq!(a, "result encoding failed: float key must be finite (got NaN or +/-inf)");
+        assert_eq!(
+            a,
+            "result encoding failed: float key must be finite (got NaN or +/-inf)"
+        );
         // What generated code calls: the builder path, same message.
         let mut zs2 = ZvalSink::default();
         assert_eq!(oxidize::services::emit(&mut zs2, &bad).unwrap_err(), a);
         // A half-built value is never handed out.
         assert_eq!(zs.into_zval().unwrap_err(), "incomplete value");
-        assert_eq!(dump(&ZvalSink::default().into_zval().unwrap()), dump(&Zval::null()));
+        assert_eq!(
+            dump(&ZvalSink::default().into_zval().unwrap()),
+            dump(&Zval::null())
+        );
 
         let good = json!({"ok": [1, 2], "7": null});
         let mut put = ZvalSink::default();

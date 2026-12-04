@@ -82,15 +82,24 @@ final class StateAndAuthorizeTest extends TestCase
         self::assertStringContainsString('Unknown state operation', $b->state('nope', [])['error']);
     }
 
-    private function authorizeEvent(?string $secret, array $isGranted, bool $rustRoute = true): RequestEvent
+    /** @param list<string>|null $rustGrants what the Rust server sends (default: the route's own) */
+    private function authorizeEvent(?string $secret, array $isGranted, bool $rustRoute = true, ?string $expected = 'rust_admin', ?array $rustGrants = null): RequestEvent
     {
         $r = Request::create('/rust/admin');
         if (null !== $secret) {
             $r->headers->set('x-oxidize-authorize', $secret);
+            $r->headers->set('x-oxidize-protocol', (string) \Oxidize\Bundle\Protocol::VERSION);
         }
         if ($rustRoute) {
             $r->attributes->set('_oxidize_handler', 'rust_admin');
             $r->attributes->set('_oxidize_is_granted', $isGranted);
+            $r->attributes->set('_route', 'rust_admin');
+        }
+        if (null !== $expected) {
+            $r->headers->set(AuthorizeListener::ROUTE_HEADER, $expected);
+            $r->headers->set(AuthorizeListener::IS_GRANTED_HEADER, json_encode($rustGrants ?? $isGranted));
+            $r->attributes->set('_oxidize_expected_route', $expected);
+            $r->attributes->set('_oxidize_expected_is_granted', $rustGrants ?? $isGranted);
         }
 
         return new RequestEvent($this->createStub(HttpKernelInterface::class), $r, HttpKernelInterface::MAIN_REQUEST);
@@ -108,6 +117,27 @@ final class StateAndAuthorizeTest extends TestCase
         $event = $this->authorizeEvent('s', ['ROLE_ADMIN']);
         $this->expectException(AccessDeniedException::class);
         (new AuthorizeListener($this->bridge($event->getRequest()), 's'))->onRequest($event);
+    }
+
+    // Security review 2 HIGH 1: the replay of `POST /rust/admin` with
+    // `X-HTTP-Method-Override: PATCH` was authorized as the PATCH Symfony saw,
+    // although Rust evaluated access_control for the POST it runs.
+    public function testAReplayWithAnOverriddenMethodIsRefused(): void
+    {
+        foreach ([['x-http-method-override', 'PATCH'], ['x-http-method-override', 'PA TCH']] as [$name, $value]) {
+            $event = $this->authorizeEvent('s', ['ROLE_USER']);
+            $request = $event->getRequest();
+            $request->server->set('REQUEST_METHOD', 'POST');
+            $request->headers->set($name, $value);
+            (new AuthorizeListener($this->bridge($request), 's'))->onRequest($event);
+            self::assertSame(400, $event->getResponse()?->getStatusCode(), $value);
+            self::assertNull($event->getResponse()?->headers->get(AuthorizeListener::GRANTED_HEADER));
+        }
+        // The real method alone is authorized as before.
+        $event = $this->authorizeEvent('s', ['ROLE_USER']);
+        $event->getRequest()->server->set('REQUEST_METHOD', 'POST');
+        (new AuthorizeListener($this->bridge($event->getRequest()), 's'))->onRequest($event);
+        self::assertSame(200, $event->getResponse()?->getStatusCode());
     }
 
     public function testWrongMissingOrDisabledSecretIsIgnored(): void
@@ -132,6 +162,63 @@ final class StateAndAuthorizeTest extends TestCase
         $event->getRequest()->attributes->set('_oxidize_authorize', true);
         (new AuthorizeListener($this->bridge($event->getRequest()), ''))->onRequest($event);
         self::assertSame(['granted' => true, 'user' => ['identifier' => 'ann', 'roles' => ['ROLE_USER']]], json_decode((string) $event->getResponse()?->getContent(), true));
+    }
+
+    // Security review HIGH 4: `/items/admin` matched `item_show` (open) in
+    // Symfony while Rust ran `items_admin` (ROLE_ADMIN): granted before.
+    public function testARouteSymfonyMatchedInsteadOfRustsIsRefused(): void
+    {
+        foreach ([true, false] as $inProcess) {
+            $event = $this->authorizeEvent($inProcess ? null : 's', [], expected: 'rust_items_admin', rustGrants: ['ROLE_ADMIN']);
+            if ($inProcess) {
+                $event->getRequest()->attributes->set('_oxidize_authorize', true);
+            }
+            try {
+                (new AuthorizeListener($this->bridge($event->getRequest()), 's'))->onRequest($event);
+                self::fail('authorized by another route: '.$event->getResponse()?->getContent());
+            } catch (AccessDeniedException $e) {
+                self::assertStringContainsString('rust_items_admin', $e->getMessage());
+            }
+        }
+    }
+
+    public function testRustsIsGrantedListIsCheckedToo(): void
+    {
+        $event = $this->authorizeEvent('s', [], rustGrants: ['ROLE_ADMIN']);
+        $this->expectException(AccessDeniedException::class);
+        (new AuthorizeListener($this->bridge($event->getRequest()), 's'))->onRequest($event);
+    }
+
+    public function testAReplayWithoutTheExpectedRouteIsNotAuthorized(): void
+    {
+        foreach ([null, ''] as $expected) {
+            $event = $this->authorizeEvent('s', [], expected: $expected);
+            (new AuthorizeListener($this->bridge($event->getRequest()), 's'))->onRequest($event);
+            self::assertSame(400, $event->getResponse()?->getStatusCode());
+        }
+        $event = $this->authorizeEvent('s', []);
+        $event->getRequest()->headers->set(AuthorizeListener::IS_GRANTED_HEADER, 'not json');
+        (new AuthorizeListener($this->bridge($event->getRequest()), 's'))->onRequest($event);
+        self::assertSame(400, $event->getResponse()?->getStatusCode());
+    }
+
+    // Security review LOW 12: a grant is authenticated (any 200 {"granted":
+    // true} counted before): HMAC marker for the Rust server, an attribute
+    // in-process.
+    public function testAGrantCarriesItsMarker(): void
+    {
+        $event = $this->authorizeEvent('s', ['ROLE_USER']);
+        $event->getRequest()->headers->set(AuthorizeListener::NONCE_HEADER, 'abc123');
+        (new AuthorizeListener($this->bridge($event->getRequest()), 's'))->onRequest($event);
+        $marker = $event->getResponse()?->headers->get(AuthorizeListener::GRANTED_HEADER);
+        self::assertSame(hash_hmac('sha256', "oxidize-granted\nabc123\nrust_admin", 's'), $marker);
+        self::assertNull($event->getRequest()->attributes->get('_oxidize_granted'));
+
+        $event = $this->authorizeEvent(null, ['ROLE_USER']);
+        $event->getRequest()->attributes->set('_oxidize_authorize', true);
+        (new AuthorizeListener($this->bridge($event->getRequest()), ''))->onRequest($event);
+        self::assertTrue($event->getRequest()->attributes->get('_oxidize_granted'));
+        self::assertNull($event->getResponse()?->headers->get(AuthorizeListener::GRANTED_HEADER), 'no secret in-process');
     }
 
     public function testAttributeMustBeExactlyTrue(): void

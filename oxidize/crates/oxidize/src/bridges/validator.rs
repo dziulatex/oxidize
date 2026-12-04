@@ -18,7 +18,11 @@ pub struct Violation {
 impl Ctx<'_> {
     /// Denormalizes `value` into the PHP class `class` with the serializer and
     /// validates it against the class constraints (`Default` group).
-    pub fn validate<T: Serialize + ?Sized>(&self, value: &T, class: &str) -> Result<Vec<Violation>, ServiceError> {
+    pub fn validate<T: Serialize + ?Sized>(
+        &self,
+        value: &T,
+        class: &str,
+    ) -> Result<Vec<Violation>, ServiceError> {
         self.validate_groups(value, class, &[])
     }
 
@@ -29,8 +33,15 @@ impl Ctx<'_> {
         class: &str,
         groups: &[&str],
     ) -> Result<Vec<Violation>, ServiceError> {
-        let groups = if groups.is_empty() { Value::Null } else { serde_json::json!(groups) };
-        let out = self.state_op("validate", vec![crate::ctx::encode(value)?, class.into(), groups])?;
+        let groups = if groups.is_empty() {
+            Value::Null
+        } else {
+            serde_json::json!(groups)
+        };
+        let out = self.state_op(
+            "validate",
+            vec![crate::ctx::encode(value)?, class.into(), groups],
+        )?;
         serde_json::from_value(out).map_err(|e| ServiceError::Codec(format!("validate: {e}")))
     }
 }
@@ -51,21 +62,43 @@ mod tests {
             })
         });
         let ctx = Ctx::new(&fake);
-        let bad = ctx.validate(&json!({ "email": "nope" }), "App\\Dto\\Signup").unwrap();
-        assert_eq!(bad, vec![Violation {
-            path: "email".into(),
-            message: "This value is not a valid email address.".into(),
-            code: Some("bd79c0ab".into()),
-        }]);
-        assert!(ctx.validate_groups(&json!({ "email": "a@b.c" }), "App\\Dto\\Signup", &["strict"]).unwrap().is_empty());
+        let bad = ctx
+            .validate(&json!({ "email": "nope" }), "App\\Dto\\Signup")
+            .unwrap();
+        assert_eq!(
+            bad,
+            vec![Violation {
+                path: "email".into(),
+                message: "This value is not a valid email address.".into(),
+                code: Some("bd79c0ab".into()),
+            }]
+        );
+        assert!(ctx
+            .validate_groups(
+                &json!({ "email": "a@b.c" }),
+                "App\\Dto\\Signup",
+                &["strict"]
+            )
+            .unwrap()
+            .is_empty());
         let calls = fake.calls();
-        assert_eq!(calls[0].1, vec![json!({ "email": "nope" }), json!("App\\Dto\\Signup"), Value::Null]);
+        assert_eq!(
+            calls[0].1,
+            vec![
+                json!({ "email": "nope" }),
+                json!("App\\Dto\\Signup"),
+                Value::Null
+            ]
+        );
         assert_eq!(calls[1].1[2], json!(["strict"]));
     }
 
     #[test]
     fn malformed_replies_are_codec_errors() {
         let fake = FakeState::new(|_, _| Ok(json!("not a list")));
-        assert!(matches!(Ctx::new(&fake).validate(&(), "X"), Err(ServiceError::Codec(_))));
+        assert!(matches!(
+            Ctx::new(&fake).validate(&(), "X"),
+            Err(ServiceError::Codec(_))
+        ));
     }
 }

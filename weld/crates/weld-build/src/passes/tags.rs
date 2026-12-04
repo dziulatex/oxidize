@@ -5,6 +5,7 @@
 
 use super::autowire::resolve_alias;
 use super::CompilerPass;
+use crate::definition::generics::{self, TYPE_ARGS_ATTR};
 use crate::definition::{
     ArgKind, ContainerDefinition, Definition, ElemType, LocatorSource, ParamValue, Tag, TypeRef,
 };
@@ -13,6 +14,13 @@ use std::collections::BTreeSet;
 
 /// Adds the tags of `#[autoconfigure_tag]` traits to every service implementing them.
 /// A tag the service already carries explicitly (same name) is kept as is.
+///
+/// Generic traits: a rule registered for the trait path (`#[autoconfigure_tag]` on
+/// `trait Handler<E>`) tags every instantiation a service implements under that one
+/// tag name, one tag per instantiation, each with a `type_args` attribute naming the
+/// arguments (Symfony's single `messenger.message_handler` tag with a `handles`
+/// attribute). A rule registered for one instantiation (`Handler<crate::A>`, from a
+/// bundle) applies to that instantiation only and adds its tags as they are.
 pub struct AutoconfigurePass;
 
 impl CompilerPass for AutoconfigurePass {
@@ -24,30 +32,87 @@ impl CompilerPass for AutoconfigurePass {
         if !c.defaults.autoconfigure {
             return Ok(());
         }
+        let explicit: BTreeSet<(String, String)> = c
+            .definitions
+            .values()
+            .flat_map(|d| d.tags.iter().map(|t| (d.id.clone(), t.name.clone())))
+            .collect();
         let mut additions: Vec<(String, Tag)> = Vec::new();
         for imp in &c.trait_impls {
-            let (Some(tags), Some(id)) = (
-                c.instanceof.get(&imp.trait_path),
-                c.id_for_class(&imp.type_path),
-            ) else {
+            let Some(id) = c.id_for_class(&imp.type_path) else {
                 continue;
             };
             // Decorators receive the decorated service's tags instead (decorator pass).
             if c.definitions[id].decorates.is_some() {
                 continue;
             }
-            for tag in tags {
-                additions.push((id.to_owned(), tag.clone()));
+            for tag in autoconfigured_tags(c, &imp.trait_path) {
+                additions.push((id.to_owned(), tag));
             }
         }
         for (id, tag) in additions {
+            if explicit.contains(&(id.clone(), tag.name.clone())) {
+                continue;
+            }
             let def = c.definitions.get_mut(&id).expect("service exists");
-            if def.tags_named(&tag.name).next().is_none() {
+            let args = tag.attributes.get(TYPE_ARGS_ATTR);
+            if def
+                .tags_named(&tag.name)
+                .all(|t| t.attributes.get(TYPE_ARGS_ATTR) != args)
+            {
                 def.tags.push(tag);
             }
         }
         Ok(())
     }
+}
+
+/// The autoconfigured tags an impl of `trait_path` brings.
+fn autoconfigured_tags(c: &ContainerDefinition, trait_path: &str) -> Vec<Tag> {
+    let generic = generics::is_generic(trait_path);
+    let mut out = Vec::new();
+    for (key, tags) in &c.instanceof {
+        if key == trait_path || (generics::is_generic(key) && generics::matches(trait_path, key)) {
+            out.extend(tags.iter().cloned());
+        } else if generic && key == generics::base(trait_path) {
+            for tag in tags {
+                let mut tag = tag.clone();
+                if !generics::is_pattern(trait_path) {
+                    let args: Vec<String> = generics::split(trait_path)
+                        .1
+                        .iter()
+                        .map(|a| c.public_id(a))
+                        .collect();
+                    tag.attributes
+                        .insert(TYPE_ARGS_ATTR.into(), ParamValue::String(args.join(", ")));
+                }
+                out.push(tag);
+            }
+        }
+    }
+    out
+}
+
+/// Whether a tagged service belongs in a collection of `elem`. For a generic element
+/// trait (`dyn Handler<A>`), a service known to implement only other instantiations
+/// (`Handler<B>`) is left out; a service with no known impl of the trait at all is kept
+/// (rustc checks it in the generated container, as for non-generic traits).
+fn fits(c: &ContainerDefinition, def: &Definition, elem: &ElemType) -> bool {
+    let TypeRef::Dyn(path) = &elem.ty else {
+        return true;
+    };
+    if !generics::is_generic(path) {
+        return true;
+    }
+    let base = generics::base(path);
+    let mut other_instantiation = false;
+    for imp in c.trait_impls.iter().filter(|i| i.type_path == def.class) {
+        if generics::matches(&imp.trait_path, path) {
+            return true;
+        }
+        other_instantiation |= generics::base(&imp.trait_path) == base;
+    }
+    !other_instantiation
 }
 
 /// Services tagged `name`, highest priority first; equal priorities keep id order.
@@ -86,6 +151,7 @@ impl CompilerPass for ResolveTaggedArgumentsPass {
                                 elem: elem.clone(),
                                 ids: tagged_services(c, &name)
                                     .into_iter()
+                                    .filter(|(d, _)| fits(c, d, elem))
                                     .map(|(d, _)| d.id.clone())
                                     .collect(),
                                 lazy: *lazy,
@@ -125,8 +191,14 @@ fn tag_name(
     if let Some(name) = explicit {
         return Ok(name.to_owned());
     }
-    let trait_id = c.public_id(elem.ty.path());
-    match (&elem.ty, c.instanceof.get(elem.ty.path()).map(Vec::as_slice)) {
+    let path = elem.ty.path();
+    let trait_id = c.public_id(path);
+    // An instantiation's own rule, else the generic trait's rule.
+    let rules = c
+        .instanceof
+        .get(path)
+        .or_else(|| c.instanceof.get(generics::base(path)));
+    match (&elem.ty, rules.map(Vec::as_slice)) {
         (TypeRef::Dyn(_), Some([only])) => Ok(only.name.clone()),
         (TypeRef::Dyn(_), Some(many)) if many.len() > 1 => Err(format!(
             "has #[{attr}] without a tag name, but trait \"{trait_id}\" has several #[autoconfigure_tag]; name the tag explicitly."
@@ -148,7 +220,10 @@ fn locator(
             let name = tag_name(c, name.as_deref(), elem, "autowire_locator")?;
             let attr = index_by.as_deref().unwrap_or("key");
             let mut seen = BTreeSet::new();
-            for (def, tag) in tagged_services(c, &name) {
+            for (def, tag) in tagged_services(c, &name)
+                .into_iter()
+                .filter(|(d, _)| fits(c, d, elem))
+            {
                 let key = match tag.attributes.get(attr) {
                     Some(ParamValue::String(s)) => s.clone(),
                     Some(ParamValue::Int(n)) => n.to_string(),

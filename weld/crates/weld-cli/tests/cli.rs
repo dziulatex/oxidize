@@ -110,6 +110,58 @@ fn debug_commands_on_the_blog() {
     assert!(ok && out.contains("\"Weld Blog\""), "{out}");
 }
 
+/// Generic trait instantiations in the CLI output: per-event iterators, the
+/// `type_args` attribute of autoconfigured tags, and one autowiring type per
+/// instantiation.
+#[test]
+fn debug_commands_show_generic_instantiations() {
+    let (ok, out, err) = weld(&[
+        "debug:container",
+        "dispatcher::Dispatcher",
+        "--manifest-path",
+        &blog(),
+    ]);
+    assert!(ok, "{err}");
+    assert!(
+        out.contains(
+            "lazy iterator [@blog::events::ModerationListener, @blog::events::SearchIndexer]"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "moderator: Arc<dyn Listener<CommentPosted>> = @blog::events::ModerationListener"
+        ),
+        "{out}"
+    );
+    let (ok, out, _) = weld(&[
+        "debug:container",
+        "--tag",
+        "blog.listener",
+        "--manifest-path",
+        &blog(),
+    ]);
+    assert!(ok);
+    assert!(
+        out.contains("blog::events::ModerationListener")
+            && out.contains("type_args: blog::events::CommentPosted"),
+        "{out}"
+    );
+    let (ok, out, _) = weld(&["debug:autowiring", "Listener", "--manifest-path", &blog()]);
+    assert!(ok);
+    assert!(
+        out.contains(
+            "Arc<dyn blog::events::Listener<blog::events::CommentPosted>>\n     -> blog::events::ModerationListener"
+        ),
+        "{out}"
+    );
+    // Three services implement `Listener<PostPublished>`: no autowiring alias for it.
+    assert!(
+        !out.contains("Listener<blog::events::PostPublished>>"),
+        "{out}"
+    );
+}
+
 #[test]
 fn lint_reports_wiring_errors() {
     let manifest = fixture("missing_service");

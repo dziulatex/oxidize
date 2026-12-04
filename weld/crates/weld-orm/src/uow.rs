@@ -76,7 +76,12 @@ impl UnitOfWork {
         self.order.push(a);
         self.entries.insert(
             a,
-            Entry { obj, state: State::Managed, snapshot: Some(snapshot), collections: HashMap::new() },
+            Entry {
+                obj,
+                state: State::Managed,
+                snapshot: Some(snapshot),
+                collections: HashMap::new(),
+            },
         );
         Ok(())
     }
@@ -106,7 +111,12 @@ impl UnitOfWork {
         self.order.push(a);
         self.entries.insert(
             a,
-            Entry { obj: obj.clone(), state: State::New, snapshot: None, collections: HashMap::new() },
+            Entry {
+                obj: obj.clone(),
+                state: State::New,
+                snapshot: None,
+                collections: HashMap::new(),
+            },
         );
         Ok(true)
     }

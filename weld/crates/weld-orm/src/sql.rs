@@ -43,7 +43,8 @@ pub(crate) fn insert(
         // Only an identity column: `INSERT INTO t DEFAULT VALUES`.
         q.or_default_values();
     } else {
-        q.values(exprs).map_err(|e| crate::Error::Other(e.to_string()))?;
+        q.values(exprs)
+            .map_err(|e| crate::Error::Other(e.to_string()))?;
     }
     if let Some(col) = returning {
         q.returning_col(ident(col));
@@ -117,12 +118,14 @@ pub(crate) fn insert_join_row(
     cols: [(&str, DoctrineType, &Value); 2],
 ) -> Result<Statement> {
     let mut q = Query::insert();
-    q.into_table(ident(table)).columns(cols.iter().map(|(c, _, _)| ident(c)));
+    q.into_table(ident(table))
+        .columns(cols.iter().map(|(c, _, _)| ident(c)));
     let mut exprs: Vec<SimpleExpr> = Vec::new();
     for (_, ty, v) in cols {
         exprs.push(to_expr(v, ty, backend)?);
     }
-    q.values(exprs).map_err(|e| crate::Error::Other(e.to_string()))?;
+    q.values(exprs)
+        .map_err(|e| crate::Error::Other(e.to_string()))?;
     Ok(build_for(backend, &q))
 }
 
@@ -134,7 +137,11 @@ pub(crate) fn next_sequence_value(backend: Backend, sequence: &str) -> Statement
 }
 
 /// `SELECT <alias>.<columns> FROM table AS alias`.
-pub(crate) fn select_entity(meta: &EntityMetadata, columns: &[Column], alias: &str) -> SelectStatement {
+pub(crate) fn select_entity(
+    meta: &EntityMetadata,
+    columns: &[Column],
+    alias: &str,
+) -> SelectStatement {
     let mut q = Query::select();
     for c in columns {
         q.column((ident(alias), ident(&c.name)));
@@ -162,7 +169,10 @@ pub(crate) fn where_in(
 
 /// Adds `ORDER BY alias.column ASC|DESC`.
 pub(crate) fn order_by(q: &mut SelectStatement, alias: &str, column: &str, descending: bool) {
-    q.order_by((ident(alias), ident(column)), if descending { Order::Desc } else { Order::Asc });
+    q.order_by(
+        (ident(alias), ident(column)),
+        if descending { Order::Desc } else { Order::Asc },
+    );
 }
 
 #[cfg(test)]
@@ -177,7 +187,10 @@ mod tests {
             class: "Order".into(),
             name: "Order".into(),
             table: "order".into(),
-            fields: vec![id, FieldMapping::new("total", "total", DoctrineType::Decimal)],
+            fields: vec![
+                id,
+                FieldMapping::new("total", "total", DoctrineType::Decimal),
+            ],
             ..Default::default()
         };
         let cols = m.row_columns(|_| DoctrineType::Integer);
@@ -187,15 +200,34 @@ mod tests {
     #[test]
     fn insert_skips_identity_and_returns_it() {
         let (m, cols) = meta();
-        let s = insert(Backend::Postgres, &m, &cols, &[Value::Null, Value::Int(5)], Some(0), Some("id")).unwrap();
-        assert_eq!(s.sql, r#"INSERT INTO "order" ("total") VALUES ($1) RETURNING "id""#);
+        let s = insert(
+            Backend::Postgres,
+            &m,
+            &cols,
+            &[Value::Null, Value::Int(5)],
+            Some(0),
+            Some("id"),
+        )
+        .unwrap();
+        assert_eq!(
+            s.sql,
+            r#"INSERT INTO "order" ("total") VALUES ($1) RETURNING "id""#
+        );
         assert_eq!(s.values.len(), 1);
     }
 
     #[test]
     fn update_sets_only_changed_columns() {
         let (m, cols) = meta();
-        let s = update(Backend::Sqlite, &m, &cols, &[Value::Int(1), Value::Int(9)], &[1], &Value::Int(1)).unwrap();
+        let s = update(
+            Backend::Sqlite,
+            &m,
+            &cols,
+            &[Value::Int(1), Value::Int(9)],
+            &[1],
+            &Value::Int(1),
+        )
+        .unwrap();
         assert_eq!(s.sql, r#"UPDATE "order" SET "total" = ? WHERE "id" = ?"#);
     }
 
@@ -203,9 +235,22 @@ mod tests {
     fn identity_only_rows_use_default_values() {
         let mut id = FieldMapping::new("id", "id", DoctrineType::Integer);
         id.id = true;
-        let m = EntityMetadata { name: "T".into(), table: "t".into(), fields: vec![id], ..Default::default() };
+        let m = EntityMetadata {
+            name: "T".into(),
+            table: "t".into(),
+            fields: vec![id],
+            ..Default::default()
+        };
         let cols = m.row_columns(|_| DoctrineType::Integer);
-        let s = insert(Backend::Sqlite, &m, &cols, &[Value::Null], Some(0), Some("id")).unwrap();
+        let s = insert(
+            Backend::Sqlite,
+            &m,
+            &cols,
+            &[Value::Null],
+            Some(0),
+            Some("id"),
+        )
+        .unwrap();
         assert_eq!(s.sql, r#"INSERT INTO "t" DEFAULT VALUES RETURNING "id""#);
     }
 }

@@ -1,0 +1,200 @@
+{% extends '@WebProfiler/Profiler/layout.html.twig' %}
+
+{% macro icon() %}
+    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7 8l-4 4l4 4"/><path d="M17 8l4 4l-4 4"/><path d="M14 4l-4 16"/>
+    </svg>
+{% endmacro %}
+
+{% macro ms(us) %}{{ '%0.2f'|format(us / 1000) }} ms{% endmacro %}
+
+{% macro bytes(n) %}{% if n >= 1048576 %}{{ '%0.1f'|format(n / 1048576) }} MB{% elseif n >= 1024 %}{{ '%0.1f'|format(n / 1024) }} KB{% else %}{{ n }} B{% endif %}{% endmacro %}
+
+{% block toolbar %}
+    {% set s = collector.summary %}
+    {% if collector.callCount > 0 or collector.hasProblems %}
+        {% set status = s.panics + s.fatals > 0 ? 'red' : (s.errors > 0 ? 'yellow' : '') %}
+        {% set icon %}
+            {{ _self.icon() }}
+            <span class="sf-toolbar-value">{{ s.php_to_rust }}</span>
+            <span class="sf-toolbar-label">&rarr;</span>
+            <span class="sf-toolbar-value">{{ s.rust_to_php }}</span>
+            <span class="sf-toolbar-info-piece-additional-detail">
+                <span class="sf-toolbar-label">in</span>
+                <span class="sf-toolbar-value">{{ '%0.2f'|format(s.rust_us / 1000) }}</span>
+                <span class="sf-toolbar-label">ms</span>
+            </span>
+        {% endset %}
+        {% set text %}
+            <div class="sf-toolbar-info-piece">
+                <b>PHP &rarr; Rust calls</b>
+                <span class="sf-toolbar-status">{{ s.php_to_rust }}</span>
+            </div>
+            <div class="sf-toolbar-info-piece">
+                <b>Rust &rarr; PHP calls</b>
+                <span class="sf-toolbar-status">{{ s.rust_to_php }}</span>
+            </div>
+            <div class="sf-toolbar-info-piece">
+                <b>Time in Rust</b>
+                <span>{{ _self.ms(s.rust_us) }}</span>
+            </div>
+            <div class="sf-toolbar-info-piece">
+                <b>Time in PHP callbacks</b>
+                <span>{{ _self.ms(s.php_us) }}</span>
+            </div>
+            {% if collector.route %}
+                <div class="sf-toolbar-info-piece">
+                    <b>Rust route</b>
+                    <span>{{ collector.route.handler }}{{ collector.route.fast ? ' (fast)' }}</span>
+                </div>
+            {% endif %}
+            {% if s.errors > 0 %}
+                <div class="sf-toolbar-info-piece">
+                    <b>Errors</b>
+                    <span class="sf-toolbar-status sf-toolbar-status-yellow">{{ s.errors }}</span>
+                </div>
+            {% endif %}
+            {% if s.panics > 0 %}
+                <div class="sf-toolbar-info-piece">
+                    <b>Panics</b>
+                    <span class="sf-toolbar-status sf-toolbar-status-red">{{ s.panics }}</span>
+                </div>
+            {% endif %}
+            {% if s.fatals > 0 %}
+                <div class="sf-toolbar-info-piece">
+                    <b>PHP fatal / exit</b>
+                    <span class="sf-toolbar-status sf-toolbar-status-red">{{ s.fatals }}</span>
+                </div>
+            {% endif %}
+        {% endset %}
+
+        {{ include('@WebProfiler/Profiler/toolbar_item.html.twig', {link: profiler_url, status: status}) }}
+    {% endif %}
+{% endblock %}
+
+{% block menu %}
+    {% set s = collector.summary %}
+    {% set problems = s.errors + s.panics + s.fatals %}
+    <span class="label {{ collector.callCount == 0 ? 'disabled' }} {{ s.panics + s.fatals > 0 ? 'label-status-error' : (s.errors > 0 ? 'label-status-warning') }}">
+        <span class="icon">{{ _self.icon() }}</span>
+        <strong>Rust</strong>
+        {% if problems > 0 %}
+            <span class="count"><span>{{ problems }}</span></span>
+        {% endif %}
+    </span>
+{% endblock %}
+
+{% block panel %}
+    {% set s = collector.summary %}
+    <h2>Rust boundary</h2>
+
+    {% if not collector.available %}
+        <div class="empty empty-panel">
+            <p>The Oxidize extension is not loaded, or too old to record calls (it needs <code>Oxidize\Kernel::traceStart()</code>).</p>
+        </div>
+    {% elseif collector.subRequest %}
+        <div class="empty empty-panel">
+            <p>This is a sub-request: its PHP &harr; Rust calls are listed in the main request's profile.</p>
+        </div>
+    {% elseif collector.events is empty %}
+        <div class="empty empty-panel">
+            <p>Nothing crossed the PHP &harr; Rust boundary in this request.</p>
+        </div>
+    {% else %}
+        <div class="metrics">
+            <div class="metric">
+                <span class="value">{{ s.php_to_rust }}</span>
+                <span class="label">PHP &rarr; Rust calls</span>
+            </div>
+            <div class="metric">
+                <span class="value">{{ s.rust_to_php }}</span>
+                <span class="label">Rust &rarr; PHP calls</span>
+            </div>
+            <div class="metric">
+                <span class="value">{{ '%0.2f'|format(s.rust_us / 1000) }} <span class="unit">ms</span></span>
+                <span class="label">Time in Rust</span>
+            </div>
+            <div class="metric">
+                <span class="value">{{ '%0.2f'|format(s.php_us / 1000) }} <span class="unit">ms</span></span>
+                <span class="label">Time in PHP callbacks</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric">
+                <span class="value">{{ _self.bytes(s.arg_bytes) }}</span>
+                <span class="label">Arguments</span>
+            </div>
+            <div class="metric">
+                <span class="value">{{ _self.bytes(s.result_bytes) }}</span>
+                <span class="label">Results</span>
+            </div>
+            <div class="metric">
+                <span class="value">{{ s.errors + s.panics + s.fatals }}</span>
+                <span class="label">Errors / panics / fatal</span>
+            </div>
+        </div>
+        <p class="text-muted">
+            Times are exclusive: Rust time excludes the PHP callbacks it made, PHP callback time excludes nested Rust calls.
+            {% if s.has_checks > 0 %}{{ s.has_checks }} service lookup{{ s.has_checks > 1 ? 's' }} (<code>has()</code>) and {% endif %}{{ s.shared }} shared-store operation{{ s.shared != 1 ? 's' }} from PHP{{ s.has_checks > 0 ? ' are' : ' is' }} included in the list below.
+        </p>
+
+        {% if collector.route %}
+            <h3>Matched Rust route</h3>
+            <table>
+                <tbody>
+                    <tr><th>Rust handler</th><td><code>{{ collector.route.handler }}</code></td></tr>
+                    <tr><th>Symfony route</th><td><code>{{ collector.route.symfony_route }}</code></td></tr>
+                    <tr><th>#[is_granted]</th><td>{% for attribute in collector.route.is_granted %}<code>{{ attribute }}</code>{{ not loop.last ? ', ' }}{% else %}<span class="text-muted">none</span>{% endfor %}</td></tr>
+                    <tr><th>Path</th><td>{% if collector.route.fast %}fast route, served on the normal Symfony path in this request (requests answered on the fast path never reach the profiler){% else %}normal (Symfony kernel){% endif %}</td></tr>
+                </tbody>
+            </table>
+        {% endif %}
+
+        {% if collector.dropped > 0 %}
+            <div class="alert alert-warning">{{ collector.dropped }} later calls were not recorded (trace limit reached).</div>
+        {% endif %}
+
+        <h3>Calls, in order</h3>
+        <table class="oxidize-trace">
+            <thead>
+                <tr>
+                    <th class="text-right">#</th>
+                    <th class="text-right">Start</th>
+                    <th>Direction</th>
+                    <th>Kind</th>
+                    <th>Name</th>
+                    <th class="text-right">Duration</th>
+                    <th class="text-right">Self</th>
+                    <th class="text-right">Args</th>
+                    <th class="text-right">Result</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for e in collector.events %}
+                    {% set direction = e.kind starts with 'php.' ? 'Rust &rarr; PHP' : (e.kind == 'shared' ? 'PHP &rarr; store' : 'PHP &rarr; Rust') %}
+                    <tr class="{{ e.status in ['panic', 'fatal', 'exit'] ? 'status-error' : (e.status == 'error' ? 'status-warning') }} {{ e.kind == 'php.has' ? 'text-muted' }}">
+                        <td class="font-normal text-small text-muted nowrap text-right">{{ e.id }}</td>
+                        <td class="font-normal text-small nowrap text-right">{{ '%0.3f'|format(e.start_us / 1000) }} ms</td>
+                        <td class="font-normal text-small nowrap">{{ direction|raw }}</td>
+                        <td class="font-normal text-small nowrap"><code>{{ e.kind }}</code></td>
+                        <td>
+                            <span style="padding-left: {{ e.depth * 16 }}px">{% if e.depth > 0 %}&#8627; {% endif %}<strong>{{ e.name }}</strong></span>
+                            {% if e.http_status %}<span class="badge">{{ e.http_status }}</span>{% endif %}
+                            {% if e.error %}<div class="text-small" style="padding-left: {{ e.depth * 16 }}px"><code>{{ e.error }}</code></div>{% endif %}
+                            {% if e.args is not null %}<div class="text-small text-muted" style="padding-left: {{ e.depth * 16 }}px">args: <code>{{ e.args }}</code></div>{% endif %}
+                            {% if e.result is not null %}<div class="text-small text-muted" style="padding-left: {{ e.depth * 16 }}px">result: <code>{{ e.result }}</code></div>{% endif %}
+                        </td>
+                        <td class="font-normal text-small nowrap text-right">{{ _self.ms(e.duration_us) }}</td>
+                        <td class="font-normal text-small nowrap text-right">{{ _self.ms(e.self_us) }}</td>
+                        <td class="font-normal text-small nowrap text-right">{{ _self.bytes(e.arg_bytes) }}</td>
+                        <td class="font-normal text-small nowrap text-right">{{ _self.bytes(e.result_bytes) }}</td>
+                        <td class="font-normal text-small nowrap">{{ e.status }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% if not collector.hasContents %}
+            <p class="text-muted text-small">Sizes are approximate payload bytes. Set <code>oxidize.profiler.contents: true</code> to also record (truncated) argument and result contents.</p>
+        {% endif %}
+    {% endif %}
+{% endblock %}

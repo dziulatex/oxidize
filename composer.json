@@ -1,0 +1,27 @@
+{
+    "name": "oxidize/oxidize-bundle",
+    "description": "Write Symfony controllers, Messenger handlers and listeners in Rust, inside your existing app.",
+    "type": "symfony-bundle",
+    "license": [
+        "MIT",
+        "Apache-2.0"
+    ],
+    "require": {
+        "php": ">=8.2",
+        "symfony/framework-bundle": "^7.4 || ^8.1",
+        "symfony/http-kernel": "^7.4 || ^8.1",
+        "symfony/routing": "^7.4 || ^8.1"
+    },
+    "suggest": {
+        "symfony/security-bundle": "Required for #[is_granted] on Rust routes",
+        "symfony/serializer": "Normalizes objects returned by PHP services before they reach Rust"
+    },
+    "autoload": {
+        "psr-4": {
+            "Oxidize\\Bundle\\": "oxidize/bundle/src/"
+        }
+    },
+    "extra": {
+        "comment": "Lets apps install the bundle with a `vcs` repository on this Git repository; the bundle itself is oxidize/bundle (keep both manifests in sync)."
+    }
+}

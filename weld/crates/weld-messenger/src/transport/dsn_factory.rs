@@ -44,12 +44,18 @@ pub fn create(
                     parsed.host
                 ))
             })?;
-            let t = super::doctrine::DoctrineTransport::from_dsn(&parsed, options, url, Arc::clone(serializer))?;
+            let t = super::doctrine::DoctrineTransport::from_dsn(
+                &parsed,
+                options,
+                url,
+                Arc::clone(serializer),
+            )?;
             Ok(Arc::new(t))
         }
         #[cfg(feature = "redis")]
         "redis" | "rediss" | "valkey" | "valkeys" => {
-            let t = super::redis::RedisTransport::from_dsn(&parsed, options, Arc::clone(serializer))?;
+            let t =
+                super::redis::RedisTransport::from_dsn(&parsed, options, Arc::clone(serializer))?;
             Ok(Arc::new(t))
         }
         other => {

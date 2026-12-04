@@ -2,9 +2,9 @@
 //! control operations and recovery from fatal errors. Everything in `Engine`
 //! runs on the one thread that owns that engine context.
 
+use crate::pool::Stats;
 use crate::scope::{self, Link, ScopeMsg};
 use crate::wire::{parse_http, parse_json, php_single_quoted, request_meta};
-use crate::pool::Stats;
 use crate::{module, EmbedError, HttpReply, HttpRequest, PhpControl, ScopeRequest};
 use crossbeam_channel::{select, Receiver, Sender, TryRecvError};
 use ext_php_rs::convert::IntoZvalDyn;
@@ -68,7 +68,7 @@ impl Job {
         match self {
             Job::Http(_, reply) => reply.send(Err(err)),
             Job::Service(_, reply) | Job::Eval(_, reply) => reply.send(Err(err)),
-            Job::Scope(_, link) => drop(link.replies.send(ScopeMsg::Finished(Err(err)))),
+            Job::Scope(_, link) => drop(link.replies.try_send(ScopeMsg::Finished(Err(err)))),
         }
     }
 }
@@ -81,7 +81,12 @@ pub(crate) enum Control {
     /// Acknowledge, wait for `resume`, then run `then` (pool-wide cache clear
     /// and OPcache reset). With `out_of_request`, the thread ends its engine
     /// request before acknowledging and starts a new one after `resume`.
-    Pause { paused: mpsc::SyncSender<()>, resume: mpsc::Receiver<()>, out_of_request: bool, then: Option<PhpControl> },
+    Pause {
+        paused: mpsc::SyncSender<()>,
+        resume: mpsc::Receiver<()>,
+        out_of_request: bool,
+        then: Option<PhpControl>,
+    },
 }
 
 /// What each thread reports once its kernel is booted.
@@ -99,7 +104,12 @@ pub(crate) struct PoolSpec {
 
 /// Body of the first PHP thread: starts the engine (module registered), boots
 /// its kernel, starts the other threads, serves until the pool is dropped.
-pub(crate) fn run_pool(spec: PoolSpec, jobs: Receiver<Job>, ready: mpsc::Sender<Result<ThreadReady, EmbedError>>, stats: Arc<Stats>) {
+pub(crate) fn run_pool(
+    spec: PoolSpec,
+    jobs: Receiver<Job>,
+    ready: mpsc::Sender<Result<ThreadReady, EmbedError>>,
+    stats: Arc<Stats>,
+) {
     module::install(spec.sapi_name.as_deref());
     // If the engine fails to start, the closure never runs and is dropped,
     // which drops `ready`: `PhpWorker::start` then reports a boot error.
@@ -109,17 +119,29 @@ pub(crate) fn run_pool(spec: PoolSpec, jobs: Receiver<Job>, ready: mpsc::Sender<
             return;
         }
         let (control, controls) = crossbeam_channel::unbounded();
-        let _ = ready.send(Ok(ThreadReady { id: std::thread::current().id(), control }));
+        let _ = ready.send(Ok(ThreadReady {
+            id: std::thread::current().id(),
+            control,
+        }));
         // The first kernel built the cache; the others boot in parallel from it.
         std::thread::scope(|s| {
             for i in 1..spec.threads {
-                let (jobs, thread_ready, stats, config_json) = (jobs.clone(), ready.clone(), stats.clone(), spec.config_json.clone());
+                let (jobs, thread_ready, stats, config_json) = (
+                    jobs.clone(),
+                    ready.clone(),
+                    stats.clone(),
+                    spec.config_json.clone(),
+                );
                 let spawned = std::thread::Builder::new()
                     .name(format!("oxidize-php-{i}"))
                     .stack_size(spec.stack_size)
-                    .spawn_scoped(s, move || run_thread(config_json, jobs, thread_ready, stats));
+                    .spawn_scoped(s, move || {
+                        run_thread(config_json, jobs, thread_ready, stats)
+                    });
                 if let Err(e) = spawned {
-                    let _ = ready.send(Err(EmbedError::Boot(format!("cannot spawn PHP thread {i}: {e}"))));
+                    let _ = ready.send(Err(EmbedError::Boot(format!(
+                        "cannot spawn PHP thread {i}: {e}"
+                    ))));
                 }
             }
             drop(ready);
@@ -130,16 +152,26 @@ pub(crate) fn run_pool(spec: PoolSpec, jobs: Receiver<Job>, ready: mpsc::Sender<
 }
 
 /// Body of every other PHP thread (ZTS only): its own engine context.
-fn run_thread(config_json: String, jobs: Receiver<Job>, ready: mpsc::Sender<Result<ThreadReady, EmbedError>>, stats: Arc<Stats>) {
+fn run_thread(
+    config_json: String,
+    jobs: Receiver<Job>,
+    ready: mpsc::Sender<Result<ThreadReady, EmbedError>>,
+    stats: Arc<Stats>,
+) {
     let _context = PhpThreadGuard::new();
     if unsafe { php_request_startup() } != ext_php_rs::ffi::ZEND_RESULT_CODE_SUCCESS {
-        let _ = ready.send(Err(EmbedError::Boot("php_request_startup failed on a PHP thread".into())));
+        let _ = ready.send(Err(EmbedError::Boot(
+            "php_request_startup failed on a PHP thread".into(),
+        )));
         return;
     }
     let mut engine = Engine::new(config_json, stats);
     if engine.boot_and_report(&ready) {
         let (control, controls) = crossbeam_channel::unbounded();
-        let _ = ready.send(Ok(ThreadReady { id: std::thread::current().id(), control }));
+        let _ = ready.send(Ok(ThreadReady {
+            id: std::thread::current().id(),
+            control,
+        }));
         drop(ready);
         serve(&mut engine, &jobs, controls);
         engine.worker = None;
@@ -196,7 +228,11 @@ struct Engine {
 
 impl Engine {
     fn new(config_json: String, stats: Arc<Stats>) -> Self {
-        Self { config_json, worker: None, stats }
+        Self {
+            config_json,
+            worker: None,
+            stats,
+        }
     }
 
     fn boot_and_report(&mut self, ready: &mpsc::Sender<Result<ThreadReady, EmbedError>>) -> bool {
@@ -213,7 +249,8 @@ impl Engine {
     fn boot(&mut self) -> Result<(), EmbedError> {
         let config_json = self.config_json.as_str();
         let booted = try_catch(AssertUnwindSafe(|| -> Result<Zval, EmbedError> {
-            let worker = Embed::eval(glue_code()).map_err(|e| EmbedError::Boot(format!("worker glue: {e}")))?;
+            let worker = Embed::eval(glue_code())
+                .map_err(|e| EmbedError::Boot(format!("worker glue: {e}")))?;
             let message = worker
                 .try_call_method("boot", vec![&config_json])
                 .map_err(|e| EmbedError::Boot(e.to_string()))?
@@ -238,12 +275,23 @@ impl Engine {
             Err(_) => {
                 let message = last_error();
                 self.restart_request();
-                Err(EmbedError::Boot(format!("fatal error while booting: {message}")))
+                Err(EmbedError::Boot(format!(
+                    "fatal error while booting: {message}"
+                )))
             }
         }
     }
 
     fn process(&mut self, job: Job) {
+        struct Busy<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for Busy<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let stats = self.stats.clone();
+        stats.busy.fetch_add(1, Ordering::Relaxed);
+        let _busy = Busy(&stats.busy);
         if self.worker.is_none() {
             if let Err(e) = self.boot() {
                 job.fail(e);
@@ -254,9 +302,11 @@ impl Engine {
         match job {
             Job::Http(request, reply) => {
                 let mut body = Zval::new();
-                let meta = request_meta(&request, None, &[]);
+                let meta = request_meta(&request, None, &[], None, &[]);
                 body.set_binary(request.body);
-                let outcome = self.call("http", vec![&meta, &body]).and_then(|raw| parse_http(&raw).map(|(r, _)| r));
+                let outcome = self
+                    .call("http", vec![&meta, &body])
+                    .and_then(|raw| parse_http(&raw).map(|(r, _)| r));
                 let ok = outcome.is_ok();
                 reply.send(outcome);
                 // Like fastcgi_finish_request(): terminate runs after the reply is out.
@@ -264,9 +314,14 @@ impl Engine {
                     self.after_request();
                 }
             }
+            // Rust stopped waiting for this scope (open timeout): never run it.
+            Job::Scope(_, link) if link.abandoned.load(std::sync::atomic::Ordering::SeqCst) => {}
             Job::Scope(request, link) => self.run_scope(request, link),
             Job::Service(payload, reply) => {
-                reply.send(self.call("service", vec![&payload]).and_then(|raw| parse_json(&raw)));
+                reply.send(
+                    self.call("service", vec![&payload])
+                        .and_then(|raw| parse_json(&raw)),
+                );
             }
             Job::Eval(code, reply) => reply.send(self.eval(&code)),
         }
@@ -276,19 +331,27 @@ impl Engine {
     /// (or Symfony answered by itself before the scope opened).
     fn run_scope(&mut self, request: ScopeRequest, link: Link) {
         let replies = link.replies.clone();
-        let meta = request_meta(&request.http, request.route.as_deref(), &request.is_granted);
+        let meta = request_meta(
+            &request.http,
+            request.route.as_deref(),
+            &request.is_granted,
+            Some(&link.nonce),
+            &request.params,
+        );
         let mut body = Zval::new();
         body.set_binary(request.http.body);
         scope::set_link(Some(link));
-        let outcome = self.call("scope", vec![&meta, &body]).and_then(|raw| parse_http(&raw));
+        let outcome = self
+            .call("scope", vec![&meta, &body])
+            .and_then(|raw| parse_http(&raw));
         scope::set_link(None);
         match outcome {
             Ok((reply, _opened)) => {
                 // Opened or not, the Symfony response ends the scope on the Rust side.
-                let _ = replies.send(ScopeMsg::Finished(Ok(reply)));
+                let _ = replies.try_send(ScopeMsg::Finished(Ok(reply)));
                 self.after_request();
             }
-            Err(e) => drop(replies.send(ScopeMsg::Finished(Err(e)))),
+            Err(e) => drop(replies.try_send(ScopeMsg::Finished(Err(e)))),
         }
     }
 
@@ -296,20 +359,29 @@ impl Engine {
     /// so that nothing of this request is visible to the next job.
     fn after_request(&mut self) {
         match self.call("terminate", vec![]) {
-            Ok(msg) if !msg.is_empty() => eprintln!("oxidize-embed: kernel.terminate failed: {}", String::from_utf8_lossy(&msg)),
-            Err(e) => eprintln!("oxidize-embed: kernel.terminate failed: {e}"),
+            Ok(msg) if !msg.is_empty() => {
+                tracing::warn!("kernel.terminate failed: {}", String::from_utf8_lossy(&msg))
+            }
+            Err(e) => tracing::warn!("kernel.terminate failed: {e}"),
             Ok(_) => {}
         }
         if let Err(e) = self.run_control(PhpControl::ResetServices) {
-            eprintln!("oxidize-embed: services reset failed: {e}");
+            tracing::warn!("services reset failed: {e}");
         }
     }
 
     fn eval(&mut self, code: &str) -> Result<Value, EmbedError> {
-        let envelope = self.call("evaluate", vec![&code]).and_then(|raw| parse_json(&raw))?;
+        let envelope = self
+            .call("evaluate", vec![&code])
+            .and_then(|raw| parse_json(&raw))?;
         match envelope["ok"].as_bool() {
             Some(true) => Ok(envelope.get("value").cloned().unwrap_or(Value::Null)),
-            _ => Err(EmbedError::Php(envelope["error"].as_str().unwrap_or("unknown error").to_string())),
+            _ => Err(EmbedError::Php(
+                envelope["error"]
+                    .as_str()
+                    .unwrap_or("unknown error")
+                    .to_string(),
+            )),
         }
     }
 
@@ -325,7 +397,12 @@ impl Engine {
                 }
                 drop(reply.send(self.eval(&code)));
             }
-            Control::Pause { paused, resume, out_of_request, then } => {
+            Control::Pause {
+                paused,
+                resume,
+                out_of_request,
+                then,
+            } => {
                 if out_of_request {
                     if let Some(worker) = self.worker.take() {
                         std::mem::forget(worker); // freed by the request shutdown
@@ -337,16 +414,16 @@ impl Engine {
                 if out_of_request {
                     let started = try_catch(|| unsafe { php_request_startup() });
                     if !matches!(started, Ok(ext_php_rs::ffi::ZEND_RESULT_CODE_SUCCESS)) {
-                        eprintln!("oxidize-embed: php_request_startup failed after a pause");
+                        tracing::warn!("php_request_startup failed after a pause");
                     }
                     worker_reset_superglobals();
                     if let Err(e) = self.boot() {
-                        eprintln!("oxidize-embed: boot after a pause failed: {e}");
+                        tracing::warn!("boot after a pause failed: {e}");
                     }
                 }
                 if let Some(op) = then {
                     if let Err(e) = self.run_control(op) {
-                        eprintln!("oxidize-embed: {op} after pause failed: {e}");
+                        tracing::warn!("{op} after pause failed: {e}");
                     }
                 }
             }
@@ -362,13 +439,22 @@ impl Engine {
         if self.worker.is_none() {
             self.boot()?;
         }
-        let envelope = self.call("control", vec![&op.as_str()]).and_then(|raw| parse_json(&raw))?;
+        let envelope = self
+            .call("control", vec![&op.as_str()])
+            .and_then(|raw| parse_json(&raw))?;
         let value = match envelope["ok"].as_bool() {
             Some(true) => match &envelope["value"] {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             },
-            _ => return Err(EmbedError::Php(envelope["error"].as_str().unwrap_or("unknown error").to_string())),
+            _ => {
+                return Err(EmbedError::Php(
+                    envelope["error"]
+                        .as_str()
+                        .unwrap_or("unknown error")
+                        .to_string(),
+                ))
+            }
         };
         if op == PhpControl::OpcacheReset {
             // opcache_reset() only schedules the reset; OPcache performs it when
@@ -390,7 +476,10 @@ impl Engine {
         match result {
             Ok(Ok(Ok(value))) => match value.zend_str() {
                 Some(s) => Ok(s.as_bytes().to_vec()),
-                None => Err(EmbedError::Protocol(format!("{method}() returned {:?}", value.get_type()))),
+                None => Err(EmbedError::Protocol(format!(
+                    "{method}() returned {:?}",
+                    value.get_type()
+                ))),
             },
             Ok(Ok(Err(e))) => {
                 clear_exception();
@@ -399,7 +488,7 @@ impl Engine {
             Ok(Err(_panic)) => Err(EmbedError::Php(format!("{method}(): Rust panic"))),
             Err(_bailout) => {
                 let message = last_error();
-                eprintln!("oxidize-embed: PHP fatal error, restarting the engine request: {message}");
+                tracing::error!("PHP fatal error, restarting the engine request: {message}");
                 self.restart_request();
                 Err(EmbedError::Fatal(message))
             }
@@ -418,7 +507,7 @@ impl Engine {
         let _ = try_catch(|| unsafe { php_request_shutdown(std::ptr::null_mut()) });
         let started = try_catch(|| unsafe { php_request_startup() });
         if !matches!(started, Ok(ext_php_rs::ffi::ZEND_RESULT_CODE_SUCCESS)) {
-            eprintln!("oxidize-embed: php_request_startup failed after a restart");
+            tracing::warn!("php_request_startup failed after a restart");
         }
         worker_reset_superglobals();
         self.stats.restarts.fetch_add(1, Ordering::Relaxed);
@@ -444,10 +533,14 @@ fn clear_exception() {
 
 /// The last PHP error message (after a bailout, before the restart).
 fn last_error() -> String {
-    try_catch(|| Embed::eval("(error_get_last() ?? [])['message'] ?? 'unknown error'").ok().and_then(|z| z.string()))
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "unknown error".into())
+    try_catch(|| {
+        Embed::eval("(error_get_last() ?? [])['message'] ?? 'unknown error'")
+            .ok()
+            .and_then(|z| z.string())
+    })
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| "unknown error".into())
 }
 
 #[cfg(test)]

@@ -26,6 +26,7 @@ final class ServiceEndpointControllerTest extends TestCase
         $r = Request::create('/_oxidize/services', 'POST', content: \is_string($payload) ? $payload : json_encode($payload));
         if (null !== $secret) {
             $r->headers->set('x-oxidize-secret', $secret);
+            $r->headers->set('x-oxidize-protocol', (string) \Oxidize\Bundle\Protocol::VERSION);
         }
         $res = $c($r);
 

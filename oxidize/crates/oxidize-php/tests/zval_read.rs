@@ -26,8 +26,13 @@ fn key_of(k: Key<'_>) -> DumpKey {
 
 /// Same keys, same slots, same order as the ext-php-rs iterator, at every level.
 fn same_entries(ht: &ZendHashTable) -> Result<(), TestCaseError> {
-    let mine: Vec<_> = zval_ht::entries(ht).map(|(k, v)| (key_of(k), v as *const Zval)).collect();
-    let theirs: Vec<_> = ht.iter().map(|(k, v)| (dump_key(&k), v as *const Zval)).collect();
+    let mine: Vec<_> = zval_ht::entries(ht)
+        .map(|(k, v)| (key_of(k), v as *const Zval))
+        .collect();
+    let theirs: Vec<_> = ht
+        .iter()
+        .map(|(k, v)| (dump_key(&k), v as *const Zval))
+        .collect();
     prop_assert_eq!(&mine, &theirs);
     prop_assert_eq!(zval_ht::is_list(ht), ht.has_sequential_keys());
     for (_, v) in zval_ht::entries(ht) {
@@ -70,7 +75,9 @@ fn packed_arrays_with_holes_are_maps() {
         let z = eval("(function () { $a = [10, 20, 30]; unset($a[2]); return $a; })()");
         assert_eq!(de::<Vec<i64>>(&z).unwrap(), vec![10, 20]);
         // A hash whose keys happen to be 0..n-1 in order is a list too.
-        let z = eval("(function () { $a = ['x' => 1, 0 => 'a', 1 => 'b']; unset($a['x']); return $a; })()");
+        let z = eval(
+            "(function () { $a = ['x' => 1, 0 => 'a', 1 => 'b']; unset($a['x']); return $a; })()",
+        );
         assert_eq!(de::<Vec<String>>(&z).unwrap(), vec!["a", "b"]);
         // Out of order integer keys: a map.
         let z = eval("[1 => 'b', 0 => 'a']");
@@ -84,7 +91,16 @@ fn integer_keys_are_decimal_strings() {
         let z = eval("[5 => 'a', -3 => 'b', PHP_INT_MIN => 'c', PHP_INT_MAX => 'd', '07' => 'e']");
         let m: Vec<(String, String)> = de::<indexmap_free::Pairs>(&z).unwrap().0;
         let keys: Vec<&str> = m.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, ["5", "-3", "-9223372036854775808", "9223372036854775807", "07"]);
+        assert_eq!(
+            keys,
+            [
+                "5",
+                "-3",
+                "-9223372036854775808",
+                "9223372036854775807",
+                "07"
+            ]
+        );
         // Keys are strings to the target, as before (no integer-keyed maps).
         let e = de::<HashMap<i64, String>>(&eval("[5 => 'a']")).unwrap_err();
         assert_eq!(e, "invalid type: string \"5\", expected i64");
@@ -96,7 +112,10 @@ fn non_utf8_keys_are_decoded_lossily_as_before() {
     php(|| {
         let z = eval("[\"a\\xff\" => 1, \"\\xc3\\xa9\" => 2]");
         let m: BTreeMap<String, i64> = de(&z).unwrap();
-        assert_eq!(m, BTreeMap::from([("a\u{fffd}".to_string(), 1), ("\u{e9}".to_string(), 2)]));
+        assert_eq!(
+            m,
+            BTreeMap::from([("a\u{fffd}".to_string(), 1), ("\u{e9}".to_string(), 2)])
+        );
         assert_eq!(de::<Value>(&z).unwrap(), old_to_json(&z));
     });
 }
@@ -109,7 +128,9 @@ fn utf8_keys_and_values_are_borrowed_from_php() {
         assert_eq!(m["city"], "Gdańsk");
         let ht = z.array().unwrap();
         let (k, v) = zval_ht::entries(ht).next().unwrap();
-        let Key::Str(k) = k else { panic!("string key expected") };
+        let Key::Str(k) = k else {
+            panic!("string key expected")
+        };
         // The deserialized key points into the bucket's own zend_string.
         let borrowed = m.keys().find(|s| **s == "name").unwrap();
         assert_eq!(borrowed.as_ptr(), k.as_bytes().as_ptr());
@@ -122,6 +143,27 @@ fn references_are_followed() {
     php(|| {
         let z = eval("(function () { $x = ['q' => 1]; $a = ['r' => &$x, 'n' => 2]; $b = [&$a]; return $b; })()");
         assert_eq!(de::<Value>(&z).unwrap(), json!([{"r": {"q": 1}, "n": 2}]));
+    });
+}
+
+#[test]
+fn an_array_containing_itself_is_an_error_not_a_stack_overflow() {
+    // Found by the tree_de fuzz target (oxidize/fuzz): `$a[0] = &$a` passed
+    // to a Rust service recursed until the php-fpm worker's stack overflowed.
+    php(|| {
+        let z = eval("(function () { $a = [1]; $a[] = &$a; return $a; })()");
+        let e = de::<Value>(&z).unwrap_err();
+        assert!(e.contains("nested more than 128 levels"), "{e}");
+        assert!(de::<serde::de::IgnoredAny>(&z).is_err());
+        let e = zval_to_json(&z).unwrap_err();
+        assert!(e.0.contains("nested more than 128 levels"), "{e}");
+        // Up to the limit (serde_json's own, so also of the JSON paths) is fine.
+        let z = eval("json_decode(str_repeat('[', 128) . str_repeat(']', 128))");
+        assert!(de::<Value>(&z).is_ok());
+        assert!(zval_to_json(&z).is_ok());
+        let z = eval("json_decode(str_repeat('[', 129) . str_repeat(']', 129))");
+        assert!(de::<Value>(&z).is_err());
+        assert!(zval_to_json(&z).is_err());
     });
 }
 
@@ -140,14 +182,25 @@ enum Color {
 #[test]
 fn structs_enums_and_nested_arrays() {
     php(|| {
-        let z = eval("[['price' => 1.5, 'qty' => 2], ['qty' => 1, 'price' => 3.0, 'extra' => [1, [2]]]]");
-        assert_eq!(de::<Vec<Line>>(&z).unwrap(), vec![Line { price: 1.5, qty: 2 }, Line { price: 3.0, qty: 1 }]);
+        let z = eval(
+            "[['price' => 1.5, 'qty' => 2], ['qty' => 1, 'price' => 3.0, 'extra' => [1, [2]]]]",
+        );
+        assert_eq!(
+            de::<Vec<Line>>(&z).unwrap(),
+            vec![Line { price: 1.5, qty: 2 }, Line { price: 3.0, qty: 1 }]
+        );
         assert_eq!(de::<Color>(&eval("'Green'")).unwrap(), Color::Green);
         let m: BTreeMap<Color, i64> = de(&eval("['Red' => 1, 'Green' => 2]")).unwrap();
         assert_eq!(m[&Color::Red], 1);
-        assert!(de::<BTreeMap<Color, i64>>(&eval("[0 => 1]")).unwrap_err().contains("unknown variant `0`"));
-        assert!(de::<Color>(&eval("1")).unwrap_err().contains("expected a string"));
-        assert!(de::<Value>(&eval("new stdClass")).unwrap_err().contains("normalize it first"));
+        assert!(de::<BTreeMap<Color, i64>>(&eval("[0 => 1]"))
+            .unwrap_err()
+            .contains("unknown variant `0`"));
+        assert!(de::<Color>(&eval("1"))
+            .unwrap_err()
+            .contains("expected a string"));
+        assert!(de::<Value>(&eval("new stdClass"))
+            .unwrap_err()
+            .contains("normalize it first"));
     });
 }
 
@@ -167,7 +220,10 @@ fn direct<T: serde::de::DeserializeOwned>(z: &Zval) -> Result<T, String> {
 fn same_both_ways<T: serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(
     z: &Zval,
 ) -> Result<(), TestCaseError> {
-    prop_assert_eq!(direct::<T>(z), erased::<T>(z).map_err(|e| format!("argument $x: {e}")));
+    prop_assert_eq!(
+        direct::<T>(z),
+        erased::<T>(z).map_err(|e| format!("argument $x: {e}"))
+    );
     Ok(())
 }
 
@@ -191,7 +247,10 @@ fn arguments_use_the_node_path() {
         let z = eval("[[['price' => 1.5, 'qty' => 2]], 'PL']");
         let mut args = oxidize_php::zval_de::PhpArgs::from_array(&z).unwrap();
         assert!(args.node(0).is_some() && args.node(2).is_none());
-        assert_eq!(arg::<Vec<Line>>(&mut args, 0, "lines").unwrap(), vec![Line { price: 1.5, qty: 2 }]);
+        assert_eq!(
+            arg::<Vec<Line>>(&mut args, 0, "lines").unwrap(),
+            vec![Line { price: 1.5, qty: 2 }]
+        );
         assert_eq!(arg::<String>(&mut args, 1, "country").unwrap(), "PL");
         assert_eq!(arg::<Option<i64>>(&mut args, 2, "missing").unwrap(), None);
         assert_eq!(
@@ -217,15 +276,25 @@ fn indirect_slots_are_followed_and_undef_targets_skipped() {
         // refcounted, so destroying the array leaves them alone.
         unsafe {
             gone.u1.type_info = IS_UNDEF;
-            let slots: Vec<*mut Zval> = zval_ht::entries(&ht).map(|(_, v)| v as *const Zval as *mut Zval).collect();
+            let slots: Vec<*mut Zval> = zval_ht::entries(&ht)
+                .map(|(_, v)| v as *const Zval as *mut Zval)
+                .collect();
             let (a, c) = (slots[0], slots[2]);
             (*a).u1.type_info = IS_INDIRECT;
             (*a).value.zv = &mut target;
             (*c).u1.type_info = IS_INDIRECT;
             (*c).value.zv = &mut gone;
         }
-        let got: Vec<(DumpKey, i64)> = zval_ht::entries(&ht).map(|(k, v)| (key_of(k), v.long().unwrap())).collect();
-        assert_eq!(got, vec![(DumpKey::Str(b"a".to_vec()), 7), (DumpKey::Str(b"b".to_vec()), 2)]);
+        let got: Vec<(DumpKey, i64)> = zval_ht::entries(&ht)
+            .map(|(k, v)| (key_of(k), v.long().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (DumpKey::Str(b"a".to_vec()), 7),
+                (DumpKey::Str(b"b".to_vec()), 2)
+            ]
+        );
         drop(ht);
         drop(target);
     });

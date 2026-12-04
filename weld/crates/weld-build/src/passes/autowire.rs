@@ -1,7 +1,7 @@
 //! Autowiring by type (Symfony's `AutowirePass`).
 
 use super::CompilerPass;
-use crate::definition::{ArgKind, ContainerDefinition, TypeRef};
+use crate::definition::{generics, ArgKind, ContainerDefinition, TypeRef};
 use crate::error::BuildError;
 
 pub struct AutowirePass;
@@ -83,12 +83,13 @@ pub fn resolve_alias(c: &ContainerDefinition, id: &str) -> Option<String> {
     None
 }
 
-/// Services implementing the trait `path`, sorted.
+/// Services implementing the trait `path` (generic arguments included; a generic impl
+/// counts for every instantiation), sorted.
 pub fn implementors(c: &ContainerDefinition, path: &str) -> Vec<String> {
     let mut ids: Vec<String> = c
         .trait_impls
         .iter()
-        .filter(|i| i.trait_path == path)
+        .filter(|i| generics::matches(&i.trait_path, path))
         .filter_map(|i| c.id_for_class(&i.type_path).map(str::to_owned))
         .collect();
     ids.sort();
@@ -136,6 +137,22 @@ pub fn resolve(
         return Ok(id);
     }
     let implementors = implementors(c, ty.path());
+    // An instantiation implemented only through a generic impl has no alias of its own
+    // (the alias pass does not know which instantiations exist); its only candidate wins.
+    if let TypeRef::Dyn(path) = ty {
+        if generics::is_generic(path) && generics::base(path).starts_with("crate::") {
+            let candidates: Vec<&String> = implementors
+                .iter()
+                .filter(|id| {
+                    let d = &c.definitions[id.as_str()];
+                    d.decorates.is_none() && !d.is_abstract
+                })
+                .collect();
+            if let [one] = candidates.as_slice() {
+                return Ok((*one).clone());
+            }
+        }
+    }
     let suggestion = if matches!(ty, TypeRef::Dyn(_)) && implementors.len() > 1 {
         format!(
             "You should maybe alias this trait to one of these existing services: \"{}\" \
@@ -262,6 +279,63 @@ mod tests {
         c.aliases
             .insert("app::Transport slow".into(), "app::Smtp".into());
         AutowirePass.process(&mut c).unwrap();
+    }
+
+    fn generic(c: &mut ContainerDefinition, name: &str, trait_path: &str) {
+        c.add(Definition::new(
+            format!("app::{name}"),
+            format!("crate::{name}"),
+        ));
+        c.trait_impls.push(TraitImpl {
+            trait_path: trait_path.into(),
+            type_path: format!("crate::{name}"),
+            alias: None,
+        });
+    }
+
+    fn dyn_h(event: &str) -> ArgKind {
+        ArgKind::Autowire {
+            ty: TypeRef::Dyn(format!("crate::H<crate::{event}>")),
+            target: None,
+        }
+    }
+
+    #[test]
+    fn generic_arguments_separate_traits_in_errors_and_resolution() {
+        let mut c = ContainerDefinition::new("app");
+        with_arg(&mut c, dyn_h("Order"));
+        generic(&mut c, "OnUser", "crate::H<crate::User>");
+        let e = err(&mut c);
+        assert!(
+            e.contains("references trait \"app::H<app::Order>\" but no such service exists."),
+            "{e}"
+        );
+        generic(&mut c, "OnOrder", "crate::H<crate::Order>");
+        generic(&mut c, "OnOrder2", "crate::H<crate::Order>");
+        let e = err(&mut c);
+        assert!(
+            e.contains("trait \"app::H<app::Order>\"")
+                && e.contains("existing services: \"app::OnOrder\", \"app::OnOrder2\""),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn instantiation_reached_only_by_a_generic_impl_resolves_to_it() {
+        let mut c = ContainerDefinition::new("app");
+        with_arg(&mut c, dyn_h("Order"));
+        generic(&mut c, "Audit", "crate::H<_>");
+        AutowirePass.process(&mut c).unwrap();
+        assert_eq!(
+            c.definitions["app::Mailer"].args()[0].kind,
+            ArgKind::Service("app::Audit".into())
+        );
+        // A second candidate (concrete impl) makes it ambiguous again.
+        let mut c = ContainerDefinition::new("app");
+        with_arg(&mut c, dyn_h("Order"));
+        generic(&mut c, "Audit", "crate::H<_>");
+        generic(&mut c, "OnOrder", "crate::H<crate::Order>");
+        assert!(err(&mut c).contains("\"app::Audit\", \"app::OnOrder\""));
     }
 
     #[test]

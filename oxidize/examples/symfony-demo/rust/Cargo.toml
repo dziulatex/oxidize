@@ -1,0 +1,34 @@
+# The Rust half of the Symfony Demo case study (docs/case-study-symfony-demo.md).
+# Started from oxidize/templates/app-crate; inside this repository the Oxidize
+# crates are path dependencies (an app outside it uses the git dependencies of the
+# template). One crate, two artifacts:
+#   - the PHP extension (mode A): target/release/libsymfony_demo_rust.so
+#   - the mode B server: target/release/symfony-demo-server
+[package]
+name = "symfony-demo-rust"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "symfony-demo-server"
+path = "src/bin/server.rs"
+
+[dependencies]
+oxidize = { package = "oxidize-core", path = "../../../crates/oxidize" }
+oxidize-php = { path = "../../../crates/oxidize-php" }
+ext-php-rs = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Mode B only: the server, and a native read-only SQLite connection for the
+# endpoints that no longer need Doctrine (DEMO_NATIVE_DB).
+oxidize-server = { path = "../../../crates/oxidize-server" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+# A standalone crate, even inside another Cargo workspace.
+[workspace]

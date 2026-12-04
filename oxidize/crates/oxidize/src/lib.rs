@@ -19,6 +19,7 @@ mod ctx;
 pub mod functions;
 mod http;
 pub mod listeners;
+pub mod log;
 pub mod messenger;
 pub mod pipeline;
 pub mod registry;
@@ -27,17 +28,35 @@ pub mod shared;
 pub mod testing;
 pub mod tree;
 
-pub use bridges::Violation;
-pub use ctx::{Attributes, ChainBackend, Session, Ctx, FromCtx, Natives, NoServices, ServiceBackend, ServiceError, ServiceRef};
 pub use body::Body;
-pub use http::{HttpError, IntoResponse, Json, Request, Response, User};
-pub use messenger::{HandlerError, IntoHandlerResult};
-pub use listeners::ResponseEvent;
+pub use bridges::Violation;
 pub use commands::{CommandArgs, CommandError};
-pub use oxidize_macros::{command, is_granted, listener, message_handler, php_service, route, rust_fn, rust_service};
+pub use ctx::{
+    Attributes, ChainBackend, Ctx, FromCtx, Natives, NoServices, ServiceBackend, ServiceError,
+    ServiceRef, Session,
+};
+pub use http::{debug_errors, HttpError, IntoResponse, Json, Request, Response, User};
+pub use listeners::ResponseEvent;
+pub use messenger::{HandlerError, IntoHandlerResult};
+pub use oxidize_macros::{
+    command, is_granted, listener, message_handler, php_service, route, rust_fn, rust_service,
+};
+
+/// Version of the wire protocol between the Rust side and the Symfony bundle:
+/// the mode B server's internal requests (request scope frames, the
+/// authorization replay, the service endpoint, the access map) and the mode A
+/// extension's `Oxidize\Kernel` API. The bundle has the same constant
+/// (`Oxidize\Bundle\Protocol::VERSION`); both sides refuse to work with a
+/// different one, so the bundle and the Rust binary must be deployed together.
+/// Bump it with every incompatible change on either side.
+pub const PROTOCOL_VERSION: u32 = 1;
 
 pub mod prelude {
-    pub use crate::{Body, command, CommandArgs, CommandError, is_granted, listener, message_handler, php_service, route, rust_fn, rust_service, FromCtx, ServiceError, Ctx, HandlerError, ResponseEvent, HttpError, IntoResponse, Json, Request, Response, User};
+    pub use crate::{
+        command, is_granted, listener, message_handler, php_service, route, rust_fn, rust_service,
+        Body, CommandArgs, CommandError, Ctx, FromCtx, HandlerError, HttpError, IntoResponse, Json,
+        Request, Response, ResponseEvent, ServiceError, User,
+    };
 }
 
 #[doc(hidden)]

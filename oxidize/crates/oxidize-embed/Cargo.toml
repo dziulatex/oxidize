@@ -6,14 +6,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-oxidize = { package = "oxidize-core", path = "../oxidize" }
-oxidize-php = { path = "../oxidize-php" }
+oxidize = { package = "oxidize-core", path = "../oxidize", version = "0.1.0" }
+oxidize-php = { path = "../oxidize-php", version = "0.1.0" }
 # `embed` links libphp: NTS (libphp8.4-embed, oxidize-embed-dev image, one PHP
 # thread) or ZTS (FrankenPHP's libphp, oxidize-embed-zts image, a thread pool).
 ext-php-rs = { version = "0.16", features = ["embed"] }
 serde_json.workspace = true
 tokio = { version = "1", features = ["sync"] }
 crossbeam-channel = "0.5"
+tracing = "0.1"
 
 [dev-dependencies]
 serde.workspace = true

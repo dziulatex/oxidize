@@ -43,9 +43,9 @@ impl Dsn {
         };
         let (host, port) = match hostport.rsplit_once(':') {
             Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
-                let port = p
-                    .parse()
-                    .map_err(|_| MessengerError::config(format!("Invalid port in DSN \"{dsn}\".")))?;
+                let port = p.parse().map_err(|_| {
+                    MessengerError::config(format!("Invalid port in DSN \"{dsn}\"."))
+                })?;
                 (h.to_owned(), Some(port))
             }
             _ => (hostport.to_owned(), None),
@@ -61,7 +61,11 @@ impl Dsn {
             password,
             host,
             port,
-            path: path.split('/').filter(|s| !s.is_empty()).map(decode).collect(),
+            path: path
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(decode)
+                .collect(),
             options,
         })
     }
@@ -80,7 +84,9 @@ pub fn parse_bool(key: &str, v: &str) -> Result<bool> {
     match v.to_ascii_lowercase().as_str() {
         "1" | "true" | "on" | "yes" => Ok(true),
         "0" | "false" | "off" | "no" | "" => Ok(false),
-        _ => Err(MessengerError::config(format!("Option \"{key}\" must be a boolean."))),
+        _ => Err(MessengerError::config(format!(
+            "Option \"{key}\" must be a boolean."
+        ))),
     }
 }
 
@@ -120,7 +126,8 @@ mod tests {
 
     #[test]
     fn parses_redis_and_doctrine_dsns() {
-        let d = Dsn::parse("redis://:s%40cret@127.0.0.1:56391/orders/grp/c1?lazy=1&serializer=0").unwrap();
+        let d = Dsn::parse("redis://:s%40cret@127.0.0.1:56391/orders/grp/c1?lazy=1&serializer=0")
+            .unwrap();
         assert_eq!(d.scheme, "redis");
         assert_eq!(d.user, None);
         assert_eq!(d.password.as_deref(), Some("s@cret"));

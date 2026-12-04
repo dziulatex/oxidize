@@ -28,9 +28,16 @@ final class FastContext
 
     private bool $booted = false;
 
-    /** @param KernelInterface $unbooted constructed by the front controller, booted on first need */
-    public function __construct(private readonly KernelInterface $unbooted)
-    {
+    /**
+     * @param KernelInterface $unbooted  constructed by the front controller, booted on first need
+     * @param string          $route     the fast route about to run: Symfony must match the same one
+     * @param list<string>    $isGranted its #[is_granted] attributes
+     */
+    public function __construct(
+        private readonly KernelInterface $unbooted,
+        private readonly string $route = '',
+        private readonly array $isGranted = [],
+    ) {
     }
 
     public function kernel(): KernelInterface
@@ -76,10 +83,14 @@ final class FastContext
         $this->firewallRan = true;
         $request = $this->request()->duplicate();
         $request->attributes->set('_oxidize_authorize', true);
+        // AuthorizeListener refuses when Symfony matches another route for this URL.
+        $request->attributes->set('_oxidize_expected_route', $this->route);
+        $request->attributes->set('_oxidize_expected_is_granted', $this->isGranted);
         $response = $this->kernel()->handle($request, HttpKernelInterface::MAIN_REQUEST, true);
         $this->terminate = [$request, $response];
         $data = 200 === $response->getStatusCode() ? json_decode((string) $response->getContent(), true) : null;
-        if (\is_array($data) && true === ($data['granted'] ?? false)) {
+        // Only AuthorizeListener sets the attribute: no other 200 {"granted": true} counts.
+        if (true === $request->attributes->get('_oxidize_granted') && \is_array($data) && true === ($data['granted'] ?? false)) {
             $this->user = $data['user'] ?? null;
 
             return null;

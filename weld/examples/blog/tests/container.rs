@@ -34,6 +34,11 @@ fn trait_aliases_autowire() {
         Container::ALIASES,
         &[
             ("blog::audit::AuditLog", "blog::audit::PrefixedAudit"),
+            // One instantiation of a generic trait (see tests/iterators.rs).
+            (
+                "blog::events::Listener<blog::events::CommentPosted>",
+                "blog::events::ModerationListener"
+            ),
             (
                 "blog::repository::PostRepository",
                 "blog::repository::InMemoryPostRepository"

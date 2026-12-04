@@ -16,6 +16,13 @@ env:
   RUST_TOOLCHAIN: 1.97.1
 
 jobs:
+  docs:
+    name: Docs (relative links, anchors, Getting started Dockerfile)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make docs-check
+
   weld:
     name: Weld (Rust workspace)
     runs-on: ubuntu-24.04
@@ -28,6 +35,46 @@ jobs:
         with:
           workspaces: weld
       - run: make weld-test
+
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - run: |
+          for m in weld/Cargo.toml oxidize/Cargo.toml oxidize/examples/demo-app/rust/Cargo.toml oxidize/examples/symfony-demo/rust/Cargo.toml; do
+            cargo fmt --manifest-path "$m" --all -- --check
+          done
+
+  supply-chain:
+    name: Licenses and advisories (cargo-deny, composer audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+      - name: cargo-deny
+        run: |
+          for m in weld/Cargo.toml oxidize/Cargo.toml oxidize/examples/demo-app/rust/Cargo.toml oxidize/examples/symfony-demo/rust/Cargo.toml; do
+            echo "::group::$m"
+            cargo deny --manifest-path "$m" check
+            echo "::endgroup::"
+          done
+      - name: composer audit (demo app lock)
+        run: composer audit --locked --no-interaction -d oxidize/examples/demo-app
 
   oxidize-rust:
     name: Oxidize (Rust crates)
@@ -57,9 +104,136 @@ jobs:
           tools: composer:v2
           coverage: none
       - run: make oxidize-bundle-test
+      - name: composer audit (bundle dependencies as resolved)
+        run: composer audit --no-interaction -d oxidize/bundle
+
+  # The extension on each supported PHP (official php:<v>-cli images, NTS). 8.2 and 8.3
+  # resolve the demo app's composer.json afresh (the committed lock targets 8.4).
+  php-matrix:
+    name: Extension on PHP ${{ matrix.php }} NTS (glue tests, demo build, mode A E2E)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the dev image (php:${{ matrix.php }}-cli + Rust)
+        run: make image PHP=${{ matrix.php }}
+      - name: "PHP glue: clippy and zval tests against embedded PHP"
+        run: make oxidize-php-test PHP=${{ matrix.php }}
+      - name: Demo extension build and demo app E2E (mode A)
+        run: make oxidize-e2e PHP=${{ matrix.php }}
+
+  # The extension builder for apps (docker/builder.Dockerfile) and the build step of the
+  # build-extension action; the release workflow runs the full target list.
+  builder:
+    name: Extension builder (PHP 8.3, 8.4, 8.4 Alpine)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: BUILDER_TARGETS="8.3 8.4 8.4-alpine" make oxidize-builder-test
+
+  php-gate:
+    name: PHP 8.1 is refused at build time
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make oxidize-php-gate
+
+  native-linux:
+    name: Native build on Linux (Ubuntu PHP 8.3 packages, no Docker)
+    runs-on: ubuntu-24.04
+    env:
+      PHP: /usr/bin/php8.3
+      PHP_CONFIG: /usr/bin/php-config8.3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install PHP 8.3 headers, the embed SAPI and clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends php8.3-cli php8.3-dev libphp8.3-embed clang libclang-dev
+          "$PHP" -v
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            oxidize
+            oxidize/examples/demo-app/rust
+      - name: "PHP glue: zval tests against embedded PHP"
+        run: |
+          # The embed package ships libphp8.3.so; ext-php-rs links -lphp.
+          mkdir -p "$RUNNER_TEMP/php-embed"
+          ln -sf /usr/lib/libphp8.3.so "$RUNNER_TEMP/php-embed/libphp.so"
+          cd oxidize && LIBRARY_PATH="$RUNNER_TEMP/php-embed" cargo test -p oxidize-php
+      - name: Build the demo extension
+        run: cd oxidize/examples/demo-app/rust && cargo build --release
+      - name: Load it into PHP and call Rust
+        run: |
+          SO="$PWD/oxidize/examples/demo-app/rust/target/release/liboxidize_demo.so"
+          "$PHP" -d extension="$SO" -m | grep -x oxidize-demo
+          "$PHP" -d extension="$SO" oxidize/tests/extension_smoke.php
+
+  # Never run locally (no macOS machine): written from the ext-php-rs and Homebrew docs.
+  macos:
+    name: Native build on macOS (Homebrew PHP 8.4, Xcode clang)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install PHP 8.4 (Homebrew) and point the build at it
+        run: |
+          brew install php@8.4
+          P="$(brew --prefix php@8.4)"
+          echo "PHP=$P/bin/php" >> "$GITHUB_ENV"
+          echo "PHP_CONFIG=$P/bin/php-config" >> "$GITHUB_ENV"
+          echo "PHP_FULL_VERSION=$("$P/bin/php" -r 'echo PHP_VERSION;')" >> "$GITHUB_ENV"
+          # bindgen loads libclang at run time: use the one that ships with Xcode.
+          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
+          "$P/bin/php" -v
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            oxidize
+            oxidize/examples/demo-app/rust
+      - name: Build the demo extension
+        run: cd oxidize/examples/demo-app/rust && cargo build --release
+      - name: Load it into PHP and call Rust
+        run: |
+          SO="$PWD/oxidize/examples/demo-app/rust/target/release/liboxidize_demo.dylib"
+          "$PHP" -d extension="$SO" -m | grep -x oxidize-demo
+          "$PHP" -d extension="$SO" oxidize/tests/extension_smoke.php
+      # Homebrew PHP has no embed SAPI (no libphp), which the zval tests need: build the
+      # same PHP version from source with the embed SAPI and no extensions.
+      - name: Cache embeddable PHP
+        id: php-embed
+        uses: actions/cache@v4
+        with:
+          path: ~/php-embed
+          key: php-embed-${{ runner.os }}-${{ runner.arch }}-${{ env.PHP_FULL_VERSION }}
+      - name: Build embeddable PHP ${{ env.PHP_FULL_VERSION }} from source
+        if: steps.php-embed.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL "https://www.php.net/distributions/php-$PHP_FULL_VERSION.tar.xz" | tar -xJ
+          cd "php-$PHP_FULL_VERSION"
+          ./configure --prefix="$HOME/php-embed" --enable-embed --disable-all --disable-cgi --disable-phpdbg --without-pear
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+      - name: "PHP glue: zval tests against embedded PHP"
+        run: |
+          E="$HOME/php-embed"
+          ls "$E/lib"
+          cd oxidize
+          PHP="$E/bin/php" PHP_CONFIG="$E/bin/php-config" LIBRARY_PATH="$E/lib" DYLD_LIBRARY_PATH="$E/lib" \
+            cargo test -p oxidize-php
 
   e2e:
-    name: E2E (extension, demo app, mode B, ORM interop)
+    name: E2E (mode B, ORM interop)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -76,13 +250,6 @@ jobs:
           workspaces: weld
       - name: Build the dev image
         run: make image
-      - name: "PHP glue (needs PHP headers): clippy and zval tests against embedded PHP"
-        run: |
-          D='docker run --rm -u '"$(id -u):$(id -g)"' -e CARGO_HOME=/repo/oxidize/.cargo-docker -e CARGO_TARGET_DIR=/repo/oxidize/target-docker -v '"$PWD"':/repo -w /repo/oxidize oxidize-dev'
-          $D cargo clippy -q -p oxidize-php -- -D warnings
-          $D env LIBRARY_PATH=/usr/local/lib cargo test -q -p oxidize-php
-      - name: Demo app E2E (mode A)
-        run: make oxidize-e2e
       - name: Mode B E2E (Rust front, php-fpm fallback)
         run: make oxidize-mode-b
       - name: weld-orm <-> Doctrine interop (SQLite, PostgreSQL)

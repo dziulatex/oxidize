@@ -2,6 +2,7 @@
 name = "oxidize-demo"
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [lib]
@@ -17,10 +18,10 @@ ext-php-rs = "0.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 csv = "1"
-rust_xlsxwriter = "0.89"
+rust_xlsxwriter = "0.105"
 # oxidize/bench/realistic.sh (src/bench.rs)
 redis = { version = "0.32", default-features = false }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "macros"] }
 
 [features]
 # Mode B with PHP embedded in the server process (needs libphp8.4-embed).

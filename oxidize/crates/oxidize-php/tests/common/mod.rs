@@ -15,12 +15,19 @@ pub fn php<R: Default>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Runs a property inside one PHP request.
-pub fn check<S: Strategy>(cases: u32, strategy: S, test: impl Fn(S::Value) -> Result<(), TestCaseError>)
-where
+pub fn check<S: Strategy>(
+    cases: u32,
+    strategy: S,
+    test: impl Fn(S::Value) -> Result<(), TestCaseError>,
+) where
     S::Value: std::fmt::Debug,
 {
     php(|| {
-        let mut runner = TestRunner::new(Config { cases, failure_persistence: None, ..Config::default() });
+        let mut runner = TestRunner::new(Config {
+            cases,
+            failure_persistence: None,
+            ..Config::default()
+        });
         if let Err(e) = runner.run(&strategy, test) {
             panic!("{e}");
         }
@@ -107,7 +114,11 @@ fn str_lit(b: &[u8]) -> String {
 
 fn int_lit(i: i64) -> String {
     // "-9223372036854775808" would parse as a float in PHP.
-    if i == i64::MIN { "PHP_INT_MIN".into() } else { format!("({i})") }
+    if i == i64::MIN {
+        "PHP_INT_MIN".into()
+    } else {
+        format!("({i})")
+    }
 }
 
 fn key_lit(k: &Key) -> String {
@@ -132,10 +143,17 @@ pub fn render(p: &Php) -> String {
             for op in ops {
                 code.push_str(&match op {
                     // `$a[] =` throws once the next index is taken (after PHP_INT_MAX).
-                    Op::Push(v, false) => format!(" try {{ $a[] = {}; }} catch (\\Error $e) {{}}", render(v)),
-                    Op::Push(v, true) => format!(" $t = {}; try {{ $a[] = &$t; }} catch (\\Error $e) {{}} unset($t);", render(v)),
+                    Op::Push(v, false) => {
+                        format!(" try {{ $a[] = {}; }} catch (\\Error $e) {{}}", render(v))
+                    }
+                    Op::Push(v, true) => format!(
+                        " $t = {}; try {{ $a[] = &$t; }} catch (\\Error $e) {{}} unset($t);",
+                        render(v)
+                    ),
                     Op::Set(k, v, false) => format!(" $a[{}] = {};", key_lit(k), render(v)),
-                    Op::Set(k, v, true) => format!(" $t = {}; $a[{}] = &$t; unset($t);", render(v), key_lit(k)),
+                    Op::Set(k, v, true) => {
+                        format!(" $t = {}; $a[{}] = &$t; unset($t);", render(v), key_lit(k))
+                    }
                     Op::Unset(k) => format!(" unset($a[{}]);", key_lit(k)),
                 });
             }
