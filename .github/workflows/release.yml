@@ -30,7 +30,7 @@ jobs:
     name: Builder images build and load the starter crate (amd64)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Twelve builder images (a Rust toolchain and clang each) plus their builds do
       # not fit the ~14 GB a runner has free: the first v0.1.0 run failed on the
       # seventh image. Drop preinstalled SDKs this job never uses.
@@ -58,7 +58,7 @@ jobs:
       matrix:
         target: ['8.2', '8.3', '8.4', 8.2-zts, 8.3-zts, 8.4-zts, 8.2-alpine, 8.3-alpine, 8.4-alpine, 8.2-bookworm, 8.3-bookworm, 8.4-bookworm]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Image name, tags and build arguments
         id: meta
         env:
