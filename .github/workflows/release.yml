@@ -15,6 +15,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # Manual run: only the builder test, nothing is pushed or released.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,12 +31,24 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      # Twelve builder images (a Rust toolchain and clang each) plus their builds do
+      # not fit the ~14 GB a runner has free: the first v0.1.0 run failed on the
+      # seventh image. Drop preinstalled SDKs this job never uses.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af >/dev/null
+          df -h /
       - name: oxidize/tests/builder_e2e.sh on every released target
         run: BUILDER_TARGETS="$TARGETS" make oxidize-builder-test
+      - if: failure()
+        run: df -h /; docker system df
 
   images:
     name: Push oxidize-builder:php${{ matrix.target }}
     needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
