@@ -41,7 +41,7 @@ PHP behind the mode B server is either:
   ([`docker/embed-zts.Dockerfile`](../../docker/embed-zts.Dockerfile)) it is a
   **pool of PHP threads**, one booted kernel each (`OXIDIZE_PHP_THREADS`, default
   one per CPU); with an NTS libphp it is one thread, so PHP work is serialized
-  (~230 µs per hello request).
+  (~274 µs per hello request).
 
 ## Request scopes
 

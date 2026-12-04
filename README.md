@@ -91,9 +91,9 @@ Measured in this repository ([method, dates and more numbers](docs/oxidize/bench
 
 | | PHP | Rust |
 |---|---:|---:|
-| CSV report, 1M rows | 2.1 s | 0.25–0.8 s |
-| XLSX export, 100k rows | 7.3–7.9 s, 351 MB | 0.35 s |
-| Native route in mode B vs a Symfony request | ~1.4k req/s | ~18.5k req/s |
+| CSV report, 1M rows | 2.2 s | 0.25–0.39 s |
+| XLSX export, 100k rows | 7.9–8.1 s, 351 MB | 0.37 s |
+| Native route in mode B vs a Symfony request (hello JSON) | ~1.3k req/s | ~27k req/s |
 
 And where it doesn't: a request that mostly waits for the database gains little,
 and a trivial endpoint inside Symfony (mode A) costs about the same as PHP. Move

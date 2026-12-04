@@ -20,14 +20,18 @@ ARG PHP_FLAVOUR=cli
 ARG PHP_OS=
 FROM php:${PHP_VERSION}-${PHP_FLAVOUR}${PHP_OS}
 ARG RUST_TOOLCHAIN=1.97.1
+# Package mirrors fail now and then (the first v0.1.0 release run lost an Alpine
+# mirror mid-build): three attempts before giving up.
 RUN set -eux; \
-    if command -v apk >/dev/null; then \
-        apk add --no-cache clang clang-dev gcc musl-dev git curl ca-certificates; \
-    else \
-        apt-get update; \
-        apt-get install -y --no-install-recommends clang libclang-dev git curl ca-certificates; \
-        rm -rf /var/lib/apt/lists/*; \
-    fi
+    for attempt in 1 2 3; do \
+        if command -v apk >/dev/null; then \
+            apk add --no-cache clang clang-dev gcc musl-dev git curl ca-certificates && break; \
+        else \
+            { apt-get update && apt-get install -y --no-install-recommends clang libclang-dev git curl ca-certificates; } && break; \
+        fi; \
+        [ "$attempt" = 3 ] && exit 1; sleep $((attempt * 10)); \
+    done; \
+    rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
 RUN set -eux; \
     curl -sSf https://sh.rustup.rs | CARGO_HOME=/usr/local/cargo sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"; \
