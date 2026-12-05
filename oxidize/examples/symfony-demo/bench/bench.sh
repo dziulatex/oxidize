@@ -17,17 +17,17 @@ ROUNDS=${ROUNDS:-3}
 WRK_CPUS=${WRK_CPUS:-8-11}
 export SDEMO_UID=$(id -u) SDEMO_GID=$(id -g) SDEMO_DB=bench.sqlite SDEMO_APP_CPUS=${SDEMO_APP_CPUS:-0-3}
 PROJECT=sdemo-bench
-COMPOSE=(docker compose -f "$HERE/docker/compose.yaml" -p "$PROJECT" --profile bench)
+COMPOSE=(docker compose -f "$HERE/docker/compose.yaml" -p "$PROJECT")
 EXT=$(cd "$HERE/../../target-docker/symfony-demo/release" && pwd)
 [ -f "$HERE/app/data/bench.sqlite" ] || { echo "run setup.sh first" >&2; exit 1; }
-A=http://127.0.0.1:58189 B=http://127.0.0.1:58190 BN=http://127.0.0.1:58191 BNP=http://127.0.0.1:58192
+A=http://127.0.0.1:58189 B=http://127.0.0.1:58190 BN=http://127.0.0.1:58191
 
 "${COMPOSE[@]}" down -t 2 >/dev/null 2>&1 || true
 [ -n "${KEEP:-}" ] || trap '"${COMPOSE[@]}" down -t 2 >/dev/null 2>&1' EXIT
 "${COMPOSE[@]}" up -d --quiet-pull 2>&1 | grep -v -e Creat -e Start -e Running || true
 client() { docker run --rm --network host -u "$SDEMO_UID:$SDEMO_GID" -v "$HERE/tests:/tests:ro" -v "$EXT:/ext:ro" "$@"; }
 client oxidize-sdemo-runtime sh -c "for i in \$(seq 100); do curl -sf -o /dev/null $A/en/blog/ && curl -sf -o /dev/null $B/en/rust/blog/rss.xml \
-  && curl -sf -o /dev/null $BN/en/rust/blog/rss.xml && curl -sf -o /dev/null $BNP/en/rust/blog/rss.xml && exit 0; sleep 0.2; done; exit 1"
+  && curl -sf -o /dev/null $BN/en/rust/blog/rss.xml && exit 0; sleep 0.2; done; exit 1"
 
 echo "== parity on the benchmark database"
 PARITY=$(client oxidize-sdemo-runtime php /tests/parity.php) || { echo "$PARITY" | grep -v '^ok'; echo "parity failed on bench.sqlite; not timing" >&2; exit 1; }
@@ -38,18 +38,15 @@ ENDPOINTS=( # label|url
   "search|Rust A|$A/en/rust/blog/search.json?q=lorem+ipsum"
   "search|Rust B (dbal)|$B/en/rust/blog/search.json?q=lorem+ipsum"
   "search|Rust B (native)|$BN/en/rust/blog/search.json?q=lorem+ipsum"
-  "search|Rust B (native, no AC)|$BNP/en/rust/blog/search.json?q=lorem+ipsum"
   "rss|PHP|$A/en/blog/rss.xml"
   "rss|Rust A|$A/en/rust/blog/rss.xml"
   "rss|Rust B (dbal)|$B/en/rust/blog/rss.xml"
   "rss|Rust B (native)|$BN/en/rust/blog/rss.xml"
-  "rss|Rust B (native, no AC)|$BNP/en/rust/blog/rss.xml"
   "page|PHP|$A/en/blog/page/2"
   "page|PHP via B|$B/en/blog/page/2"
   "page|Rust A|$A/en/rust/blog/page/2"
   "page|Rust B (dbal)|$B/en/rust/blog/page/2"
   "page|Rust B (native)|$BN/en/rust/blog/page/2"
-  "page|Rust B (native, no AC)|$BNP/en/rust/blog/page/2"
 )
 if [ -n "${ONLY:-}" ]; then
   kept=(); for e in "${ENDPOINTS[@]}"; do [[ $e == "$ONLY"* ]] && kept+=("$e"); done; ENDPOINTS=("${kept[@]}")

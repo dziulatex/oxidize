@@ -23,21 +23,20 @@ repository's changes. Short version of the results:
 
 - **Parity:** 85 checks (PHP route vs Rust route in mode A, mode B with Doctrine, mode B
   with native SQLite reads; login, CSRF, flash messages and `access_control` across PHP
-  and native routes in mode B): 0 failures, 12 known differences, all one gap in Oxidize
-  (`Cache-Control` in mode B, below).
+  and native routes in mode B): 0 failures, 0 known differences. (The original session
+  had 12 known differences, all one gap in Oxidize, since fixed.)
 - **Speed:** with the same SQLite tuning on both sides (`mmap_size`, second table),
-  the RSS feed goes from 93 req/s (PHP) to 137 in mode A, 314 in mode B with Doctrine and
-  498 to 786 in mode B with native reads; the search from 427 to 382 (mode A, no gain),
-  361 (mode B with Doctrine) and 593 to 872 (native); the Twig-rendered list from 93 to
-  134 in mode A and 85 to 126 in mode B. Where Rust only replaces the query and Twig still
-  renders the page, the gain is small or negative; where the database is slow (default
-  SQLite settings, first table) everything is slow and the native mode B path was even the
-  slowest until the SQLite pitfall below was understood. Noisy machine: ratios, not
-  absolute numbers.
-- **Oxidize bugs and gaps found:** 5 (one bug that silently disables a mode B
+  the RSS feed goes from 107 req/s (PHP) to 145 in mode A, 353 in mode B with Doctrine and
+  923 in mode B with native reads (8.6x); the search from 393 to 369 in mode A (no gain),
+  401 in mode B with Doctrine (no gain) and 1,220 with native reads (3.1x); the
+  Twig-rendered list from 104 to 195 in mode A and 160 to 173 in mode B. Where Rust only
+  replaces the query and Doctrine and the firewall still run, the search gains nothing;
+  where the database is slow (default SQLite settings, first table) every variant is
+  within 0.9-1.7x of PHP. Noisy machine: ratios, not absolute numbers.
+- **Oxidize bugs and gaps found:** 5 (one bug that silently disabled a mode B
   optimization, two request-scope gaps that broke rendering, one inconsistency, one
-  deprecation), with reproductions below. None was fixed here (the bundle and the crates
-  belong to other work in progress); the app works around the two that broke pages.
+  deprecation), with reproductions below. All five are fixed in Oxidize since (commits
+  `02c2409`, `4b6780f`, `727f769`); the app's workaround for the rendering gap is gone.
 
 ## The application
 
@@ -113,7 +112,7 @@ Notes:
 |---|---|
 | `setup.sh` | clones v2.9.0, verifies the commit, applies `patches/`, copies `overlay/`, then the guide's steps |
 | `rust/` | the app crate (started from `oxidize/templates/app-crate`; path dependencies inside this repository) |
-| `overlay/` | `config/routes/oxidize.yaml`, `config/packages/oxidize.yaml`, the PHP twin of the search, two small PHP services (below) |
+| `overlay/` | `config/routes/oxidize.yaml`, `config/packages/oxidize.yaml`, the PHP twin of the search, a Doctrine middleware for the SQLite tuning (below) |
 | `patches/` | one Twig template made array-friendly, one `access_control` rule |
 | `docker/` | the runtime image (php-fpm + opcache + intl + nginx + Composer + wrk) and `compose.yaml` (mode A and mode B on one php-fpm pool) |
 | `tests/parity.php`, `tests/parity.sh` | the parity tests |
@@ -130,16 +129,17 @@ The guide's steps, as run by `setup.sh` (times from a warm run on this machine):
 | 5 | `config/routes/oxidize.yaml`, `config/packages/oxidize.yaml`, `OXIDIZE_SERVICE_SECRET=` in `.env` | (overlay) |
 | 6 | `cache:warmup` with the extension loaded; `debug:router` lists the 5 Rust routes | 5 s |
 
-The guide worked as written for steps 1 to 6 on this real app. What it was missing (fixed
-in the Oxidize docs, minimally; the README sections named below now live in
-[Routes and handlers](oxidize/routes-and-handlers.md#routes),
+The guide worked as written for steps 1 to 6 on this real app. What it was missing in
+the original session (fixed in the Oxidize docs then; the README sections named below
+now live in [Routes and handlers](oxidize/routes-and-handlers.md#routes),
 [Calling PHP from Rust](oxidize/calling-php-from-rust.md#twig-context) and
-[Mode B](oxidize/mode-b.md#request-scopes)):
+[Mode B](oxidize/mode-b.md#what-symfonys-request-in-a-scope-sees)):
 
 1. **Underscore placeholders.** The demo's routes all live under `/{_locale}`. In mode A
-   the bundle passes no placeholder starting with `_` to Rust (`RequestPacker` drops
-   them), so `req.param("_locale")` fails; the handlers read the locale from the path.
-   Now said in the "Routes" row of Features.
+   the bundle passed no placeholder starting with `_` to Rust (`RequestPacker` dropped
+   them), so `req.param("_locale")` failed; the handlers read the locale from the path
+   (they still do). Since G4 was fixed, a route's own `_` placeholders reach the handler
+   in both modes, and the docs say so.
 2. **Route import options are mode A only.** A `prefix:` or `requirements:` on the
    `type: oxidize` import (the natural way to put the Rust routes under `/{_locale}`)
    changes Symfony's routes but not the mode B server's router. Now in the same row.
@@ -148,9 +148,10 @@ in the Oxidize docs, minimally; the README sections named below now live in
    method): on an array that key does not exist (an error with `strict_variables`, the
    dev default; silently true in prod). `post.tags is not empty` works for both
    (`patches/0001`). Now in the "Twig" row.
-4. **What a request scope does not give a template** (mode B over php-fpm): no
-   `_route_params`/`_locale`, and only Set-Cookie of Symfony's response changes. Now in
-   "Request scopes" (details under "Bugs and gaps").
+4. **What a request scope did not give a template** (mode B over php-fpm): no
+   `_route_params`/`_locale`, and only Set-Cookie of Symfony's response changes. Both
+   are fixed (G2, G3); "What Symfony's request in a scope sees" in the Mode B docs now
+   lists the route attributes and the headers that are relayed.
 
 Not Oxidize, but on the way: Debian's nginx `fastcgi_params` pass `HTTP_HOST` as `$host`
 (without the port), so absolute URLs differed between nginx (mode A) and the mode B
@@ -188,9 +189,11 @@ php-fpm pool) on a fresh copy of the fixtures database and runs `tests/parity.ph
   shows, once; the French admin page renders in French; anonymous, `access_control`
   redirects the native route to the login.
 
-Result: **85 checks, 0 failed, 12 known gaps** (the `Cache-Control` of the Twig pages in
-mode B, G3 below; the test prints them and does not fail on them). The same tests run
-on the 10,000-post database before every benchmark.
+Result (2026-12-05, commit `16b3dac`): **85 checks, 0 failed, 0 known gaps**, on the
+fixtures and on the 10,000-post database (the same tests run before every benchmark).
+The original session reported 12 known gaps (the `Cache-Control` of the Twig pages in
+mode B, G3 below); the test still prints any known gap without failing on it, and has
+none left to print.
 
 ## Benchmark
 
@@ -201,9 +204,11 @@ in a container on CPUs 8-11 (`wrk -t2 -c8 --latency`), everything on the host ne
 2 s, then 3 rounds of 10 s per endpoint, interleaved (so a load spike hits every
 variant), medians reported. The parity tests run first on the same database.
 
-**Noise.** This was measured while other jobs ran on the machine: the load average was
-between 48 and 72 (and up to 100 during the exploratory runs) on 28 CPUs during the runs. Repeated runs on this machine differ by far more
-than the usual ±5 %; earlier short runs of the same endpoints gave up to 2x different
+**Noise.** Measured on 2026-12-05 at commit `16b3dac` (with this document's change to
+the example). The load average was 2.8 when the run started, but other jobs started on
+the machine during it: it rose to 40-61 during the first table and stayed between 22
+and 39 during the second (28 CPUs). Repeated runs on this machine differ by more than
+the usual ±5 %; earlier short runs of the same endpoints gave up to 2x different
 numbers for PHP. Read the tables for ratios between rows of the same run and for
 orders of magnitude, not for absolute numbers.
 
@@ -214,179 +219,208 @@ Variants:
   kernel, router, firewall and listeners still run; the query goes through `ctx.dbal()`).
 - **Rust B (dbal)**: the mode B server in front of the same php-fpm, handlers on
   `ctx.dbal()`: each request holds a php-fpm worker for its request scope.
-- **Rust B (native)**: the mode B server reading SQLite natively. Because of G1 below
-  it still opens a request scope for every native request (Symfony authorizes each one),
-  so it still takes a php-fpm worker per request.
-- **Rust B (native, no AC)**: the same with `OXIDIZE_ACCESS_CONTROL=none`, i.e. what
-  mode B costs once G1 is fixed: the search and the feed take no PHP worker at all
-  (benchmark-only server: the Rust admin page is unprotected on that port).
+- **Rust B (native)**: the mode B server reading SQLite natively. The server reads the
+  app's `access_control` rules from the bundle and applies them itself, so the search
+  and the feed (public, no PHP call) take no php-fpm worker at all; the list page still
+  opens a request scope to render its Twig template.
 - **PHP via B**: the PHP list page through the mode B server (the fallback's cost).
+
+The original session also had a "Rust B (native, no AC)" variant (a benchmark-only
+server with `OXIDIZE_ACCESS_CONTROL=none`) to simulate the fix of G1, under which every
+native request opened a request scope. With G1 fixed it measured the same as "Rust B
+(native)" (search 199 vs 196 and 1,220 vs 1,226 req/s, list page 76 vs 79 and 173 vs
+166, RSS 108 vs 112 and 923 vs 1,082, the last within this run's noise), so the
+variant and its port were removed.
 
 ### Default SQLite settings
 
-Run of 2026-12-04 00:46 UTC; load average 61 before, 72 after.
+Run of 2026-12-05 00:52 UTC; load average 9.0 before (rising), 39 after.
 
 | endpoint | implementation | req/s | p50 ms | p99 ms |
 |---|---|---:|---:|---:|
-| search | PHP | 160 | 49.71 | 94.12 |
-| search | Rust A | 139 | 55.69 | 126.03 |
-| search | Rust B (dbal) | 115 | 67.59 | 144.16 |
-| search | Rust B (native) | 57 | 136.30 | 231.79 |
-| search | Rust B (native, no AC) | 64 | 123.05 | 173.86 |
-| rss | PHP | 49 | 144.04 | 303.34 |
-| rss | Rust A | 82 | 92.11 | 139.91 |
-| rss | Rust B (dbal) | 92 | 87.37 | 146.85 |
-| rss | Rust B (native) | 38 | 207.39 | 276.43 |
-| rss | Rust B (native, no AC) | 36 | 212.24 | 484.62 |
-| page | PHP | 50 | 156.97 | 240.02 |
-| page | PHP via B | 49 | 163.43 | 290.59 |
-| page | Rust A | 61 | 123.77 | 237.09 |
-| page | Rust B (dbal) | 62 | 124.15 | 198.69 |
-| page | Rust B (native) | 29 | 263.00 | 421.04 |
-| page | Rust B (native, no AC) | 29 | 261.34 | 378.02 |
+| search | PHP | 177 | 44.37 | 88.59 |
+| search | Rust A | 170 | 46.22 | 86.73 |
+| search | Rust B (dbal) | 161 | 49.50 | 92.61 |
+| search | Rust B (native) | 199 | 40.02 | 72.83 |
+| rss | PHP | 64 | 120.10 | 178.55 |
+| rss | Rust A | 91 | 84.04 | 117.02 |
+| rss | Rust B (dbal) | 94 | 85.67 | 153.52 |
+| rss | Rust B (native) | 108 | 73.90 | 120.88 |
+| page | PHP | 55 | 143.99 | 212.00 |
+| page | PHP via B | 52 | 152.03 | 251.99 |
+| page | Rust A | 76 | 104.41 | 168.09 |
+| page | Rust B (dbal) | 73 | 107.64 | 168.94 |
+| page | Rust B (native) | 76 | 104.47 | 184.92 |
 
 ### With `PRAGMA mmap_size = 256 MB` (PHP and Rust alike)
 
-Run of 2026-12-04 00:56 UTC; load average 70 before, 48 after.
+Run of 2026-12-05 01:02 UTC; load average 39 before, 22 after.
 
 | endpoint | implementation | req/s | p50 ms | p99 ms |
 |---|---|---:|---:|---:|
-| search | PHP | 427 | 17.18 | 50.51 |
-| search | Rust A | 382 | 20.42 | 46.00 |
-| search | Rust B (dbal) | 361 | 21.79 | 42.55 |
-| search | Rust B (native) | 593 | 13.12 | 26.78 |
-| search | Rust B (native, no AC) | 872 | 8.16 | 30.10 |
-| rss | PHP | 93 | 76.11 | 111.94 |
-| rss | Rust A | 137 | 55.99 | 83.71 |
-| rss | Rust B (dbal) | 314 | 24.50 | 46.28 |
-| rss | Rust B (native) | 498 | 15.18 | 36.67 |
-| rss | Rust B (native, no AC) | 786 | 9.37 | 23.89 |
-| page | PHP | 93 | 88.05 | 144.07 |
-| page | PHP via B | 95 | 82.24 | 144.75 |
-| page | Rust A | 134 | 63.99 | 132.05 |
-| page | Rust B (dbal) | 85 | 91.57 | 159.53 |
-| page | Rust B (native) | 117 | 72.18 | 143.37 |
-| page | Rust B (native, no AC) | 126 | 68.76 | 131.05 |
+| search | PHP | 393 | 19.49 | 39.27 |
+| search | Rust A | 369 | 20.98 | 44.92 |
+| search | Rust B (dbal) | 401 | 19.45 | 39.60 |
+| search | Rust B (native) | 1220 | 6.05 | 17.43 |
+| rss | PHP | 107 | 72.02 | 103.94 |
+| rss | Rust A | 145 | 55.96 | 64.06 |
+| rss | Rust B (dbal) | 353 | 22.56 | 39.69 |
+| rss | Rust B (native) | 923 | 7.99 | 21.95 |
+| page | PHP | 104 | 82.01 | 131.94 |
+| page | PHP via B | 101 | 79.92 | 128.97 |
+| page | Rust A | 195 | 34.49 | 88.16 |
+| page | Rust B (dbal) | 160 | 61.68 | 94.41 |
+| page | Rust B (native) | 173 | 35.65 | 90.69 |
 
 ### Reading the numbers
 
 - **The database decides first.** With the default SQLite settings every endpoint is
-  bound by scanning the 30 MB post table (no index on `published_at`, wide rows): search
-  and list pages are within noise of each other for PHP and Rust in mode A. The `mmap`
-  pragma alone made PHP's search 2.7x faster, more than any Rust variant in the first table.
-  Fix the query (an index, narrower rows, fewer queries) before porting anything.
-- **Search (DB-bound, tiny response): Rust in mode A does not help** (139 vs 160 and
-  382 vs 427 req/s, within noise, slightly worse): the request still boots Symfony, runs
+  bound by scanning the 30 MB post table (no index on `published_at`, wide rows): every
+  Rust variant is within 0.9-1.7x of PHP. The `mmap` pragma alone made PHP's search
+  2.2x faster, more than any Rust variant gains in the first table. Fix the query (an
+  index, narrower rows, fewer queries) before porting anything.
+- **Search (DB-bound, tiny response): Rust does not help while Symfony still runs**
+  (mode A 170 vs 177 and 369 vs 393 req/s, mode B with Doctrine 161 vs 177 and 401 vs
+  393: within noise, if anything slightly worse): the request still boots Symfony, runs
   the firewall, and the same SQL through the same Doctrine connection; Rust only skips
-  hydrating ten entities and `json_encode`. It pays off only when PHP leaves the request
-  path entirely (mode B, native reads, 593 to 872 req/s with mmap), and even then the
-  query time stays.
-- **RSS (query + building a document): Rust helps in every mode.** Mode A 1.5-1.7x
-  (it drops Doctrine's paginator, which runs three queries and hydrates entities with
-  tags and authors, and the Twig template), mode B with Doctrine 3.4x with mmap (the
-  request scope runs Symfony only up to the firewall: no controller, no template, no
-  response listeners), native 5-8x.
-- **The Twig page: small gains, and none in mode B.** Rust A is 1.2-1.4x (the query
-  part); the rendering is the same Twig in the same PHP. In mode B the page must still
-  open a request scope (a php-fpm worker) to render, and pays the FastCGI round trips on
-  top: Rust B (dbal) is no faster than PHP (62 vs 50, 85 vs 93), native reads bring it to
-  mode A level at best. Pages rendered by Twig stay in PHP until the templates move too.
-- **Mode B without its fix (G1) gives back part of its advantage:** "native" vs "native,
-  no AC" is 593 vs 872 (search) and 498 vs 786 (RSS) req/s with mmap: the difference is
-  the request scope every native request opens for Symfony's firewall today.
-- **The server in front costs nothing measurable** for PHP pages (list page: 49 vs 50,
-  95 vs 93 req/s through the mode B server vs nginx).
+  hydrating ten entities and `json_encode`. It pays off when PHP leaves the request path
+  entirely: native reads in mode B, 1,220 vs 393 req/s (3.1x) with mmap, and even then
+  the query time stays (only 1.1x without mmap).
+- **RSS (query + building a document): Rust helps in every mode.** Mode A 1.4x (it drops
+  Doctrine's paginator, which runs three queries and hydrates entities with tags and
+  authors, and the Twig template), mode B with Doctrine 3.3x with mmap (the request
+  scope runs Symfony only up to the firewall: no controller, no template, no response
+  listeners), native 8.6x with mmap (1.7x without).
+- **The Twig page: real but bounded gains.** Rust A is 1.4x (default) to 1.9x (mmap):
+  the query part, and Doctrine's hydration of 10 posts with tags and authors; the
+  rendering is the same Twig in the same PHP. In mode B the page must still open a
+  request scope (a php-fpm worker) to render, and pays the FastCGI round trips on top:
+  1.3-1.5x with Doctrine, 1.4-1.7x with native reads, at most mode A level. Pages
+  rendered by Twig stay mostly PHP-bound until the templates move too. (In the original
+  session mode B with Doctrine was no faster than PHP here; the page now makes one PHP
+  call fewer, since the G2 workaround is gone, and that run was under heavier load. I
+  did not isolate the two.)
+- **The server in front costs nothing measurable** for PHP pages (list page: 52 vs 55,
+  101 vs 104 req/s through the mode B server vs nginx, within noise).
 - **p99** follows the same order but is noisy on this machine; the p50 ratios match the
   throughput ratios.
 
+**Compared with the original session** (2026-12-04, load 48-72, before the fixes; mmap
+table, req/s): native mode B search 593 → 1,220 and RSS 498 → 923, close to or above the
+original "no AC" simulation of the G1 fix (872 and 786). Without mmap native reads went
+from 57 to 199 (search) and 38 to 108 (RSS) req/s, so they no longer trail PHP; part of
+that is G1 (no request scope per native request), part is not explained by it (the
+original "no AC" variant got only 64 and 36). Since then the server's bundled SQLite was
+updated (rusqlite 0.43, commit `edca086`), and the load differed; I did not isolate
+which one matters. The PHP rows moved by 5-30 % between the runs with no change on the
+PHP side, which is the noise this machine has.
+
 ## Bugs and gaps found in Oxidize
 
-None of these is fixed in this change: the bundle and the crates are being changed by
-other work at the same time, and none blocked the case study completely. Each has a
-reproduction against the running case study (`KEEP=1 tests/parity.sh` leaves it up).
+Found in the original session (2026-12-04), which fixed none of them (the bundle and
+the crates were being changed by other work at the same time) and worked around the two
+that broke pages. All five are fixed in Oxidize since; the descriptions and
+reproductions below are kept as the record of what the case study found, each with the
+fixing commit. The reproductions run against the running case study (`KEEP=1
+tests/parity.sh` leaves it up) and now show the fixed behaviour.
 
-**G1. Bug: over php-fpm, the mode B server can never read the `access_control` rules.**
+**G1. Bug (fixed in `02c2409`): over php-fpm, the mode B server could never read the `access_control` rules.**
 `InternalHeadersListener` and `AccessMapListener` both listen on `kernel.request` at
-priority 4095, and the first is registered first, so it strips `x-oxidize-secret` from
-the request before `AccessMapListener` reads that header directly (the other internal
+priority 4095, and the first was registered first, so it stripped `x-oxidize-secret` from
+the request before `AccessMapListener` read that header directly (the other internal
 endpoints use `InternalSecrets::verify()`, which reads the recorded check). The endpoint
-answers Symfony's 404, the server logs `cannot read the access_control rules
+answered Symfony's 404, the server logged `cannot read the access_control rules
 (/_oxidize/access-map answered HTTP 404 (an older bundle?)); every native request is
-authorized by Symfony` and fails closed. Security holds (every native request passes the
-firewall, which is why the parity tests still pass), but every native request then opens
-a request scope and holds a php-fpm worker, including public routes that never call PHP:
-the "no PHP worker unless needed" property of mode B is gone. Repro:
+authorized by Symfony` and failed closed. Security held (every native request passes the
+firewall, which is why the parity tests passed), but every native request then opened
+a request scope and held a php-fpm worker, including public routes that never call PHP:
+the "no PHP worker unless needed" property of mode B was gone. Repro:
 
 ```bash
 docker run --rm --network host oxidize-sdemo-runtime curl -s -o /dev/null -w '%{http_code}\n' \
-  -H 'x-oxidize-secret: case-study-service-secret-0123456789' http://127.0.0.1:58189/_oxidize/access-map
-# 404 (expected: 200 with the rules)
-docker logs sdemo-parity-mode-b-1 2>&1 | grep 'cannot read the access_control rules'
+  -H 'x-oxidize-protocol: 1' -H 'x-oxidize-secret: case-study-service-secret-0123456789' \
+  http://127.0.0.1:58189/_oxidize/access-map
+# was 404; now 200 with the rules (today's bundle also requires the protocol
+# header and answers 409 without it)
+docker logs sdemo-parity-mode-b-1 2>&1 | grep 'access_control rules'
+# was "cannot read the access_control rules"; now "access_control rules loaded: 1 rules"
 ```
 
-The likely fix is one line (`InternalSecrets::verify($request, self::SECRET_HEADER,
-$this->secret)` in `AccessMapListener`) plus a test that runs `InternalHeadersListener`
-first. The demo app's E2E did not catch it because its `access_control` checks expect
-the same 401/403 that failing closed produces.
+The demo app's E2E did not catch it because its `access_control` checks expect the same
+401/403 that failing closed produces. Fixed: `AccessMapListener` asks `InternalSecrets`
+for the recorded check, with a test that runs `InternalHeadersListener` first; the
+server logs `access_control rules loaded: N rules`, and the E2E checks that a native
+route outside the rules opens no scope (`4b6780f`). The benchmark's native search and
+RSS rows show what that is worth.
 
-**G2. Gap: a php-fpm request scope has no route parameters and no locale.**
-`FpmScopeListener` presets `_controller` and `_route`, so `RouterListener` returns early
-and the request has no `_route_params`, no `_locale`, and `LocaleListener` keeps the
-default locale. A Twig page rendered from a native route then fails as soon as it links
+**G2. Gap (fixed in `4b6780f`): a php-fpm request scope had no route parameters and no locale.**
+`FpmScopeListener` preset `_controller` and `_route`, so `RouterListener` returned early
+and the request had no `_route_params`, no `_locale`, and `LocaleListener` kept the
+default locale. A Twig page rendered from a native route then failed as soon as it links
 to the current route: the demo's language selector,
 `path(app.current_route, app.current_route_parameters|merge({_locale: ...}))`, threw
 `Some mandatory parameters are missing ("page") to generate a URL for route
 "rust_blog_page"` (HTTP 500 in mode B, fine in mode A); and `/fr/...` pages rendered in
-English. Workaround in the app: `overlay/src/Oxidize/ScopeRouteAttributes.php` (an
-`#[AsRustService]` that sets `_route_params`, `_locale`, the request locale and the
-`LocaleSwitcher`; one PHP call before `ctx.render()`, a no-op in mode A). Repro: remove
-the `restore_route_attributes(..)` call in `blog_page()`, rebuild, and request
-`http://127.0.0.1:58190/en/rust/blog/page/2`. A fix belongs in the scope: match the real
-path with Symfony's router (or send the native router's parameters in the meta frame)
-and set the route attributes before the locale listener runs.
+English. The original session worked around it in the app with an `#[AsRustService]`
+(`ScopeRouteAttributes`) that set `_route_params`, `_locale`, the request locale and the
+`LocaleSwitcher`: one PHP call before every `ctx.render()`. Fixed: the server sends the
+native route's path parameters in the php-fpm meta frame, and the scope's Symfony
+request gets them as attributes and `_route_params` before the locale listener runs.
+The workaround is removed; the parity tests (the list in `fr`, the French admin page,
+the language selector on the list pages) pass without it. Repro:
+`http://127.0.0.1:58190/fr/rust/blog/page/2` renders in French with a working language
+selector (it was HTTP 500 without the workaround).
 
-**G3. Gap: Symfony's response changes do not reach a native response.** In a request
-scope `kernel.response` runs, but only Set-Cookie is relayed. The demo's layout calls
+**G3. Gap (fixed in `4b6780f` and `727f769`): Symfony's response changes did not reach a native response.** In a request
+scope `kernel.response` ran, but only Set-Cookie was relayed. The demo's layout calls
 `is_granted()`, which touches the session, so Symfony's session listener turns the
 list page's `Cache-Control: public, s-maxage=10` (from `#[Cache]`, mirrored by the Rust
 handler) into `max-age=0, must-revalidate, private`. In mode A the Rust page gets the
-same treatment (it is a Symfony response); in mode B it stays `public`: a shared cache
+same treatment (it is a Symfony response); in mode B it stayed `public`: a shared cache
 would cache a page that, for a logged-in user, contains their name. The same applies to
 any header a listener adds (CORS, security headers, `Vary`). Repro:
 
 ```bash
 # (on Docker Desktop run curl in a container with --network host, as above)
 curl -s -D - -o /dev/null http://127.0.0.1:58189/en/rust/blog/page/2 | grep -i cache-control   # private (mode A)
-curl -s -D - -o /dev/null http://127.0.0.1:58190/en/rust/blog/page/2 | grep -i cache-control   # public (mode B)
+curl -s -D - -o /dev/null http://127.0.0.1:58190/en/rust/blog/page/2 | grep -i cache-control   # was public (mode B); now private
 ```
 
-The parity tests report these 12 cases as known gaps. A fix would relay the final
-response headers of the scope (or at least `Cache-Control`/`Vary`) and merge them with
-the handler's.
+The parity tests reported these 12 cases as known gaps. Fixed: the scope relays every
+Set-Cookie, Symfony's `Cache-Control` decision (merged into the handler's as the session
+listener would change it in mode A, so the page answers `max-age=0, must-revalidate,
+private, s-maxage=10` in both modes), `Expires`, `Pragma` and `Vary`; other headers stay
+the handler's (see "What Symfony's request in a scope sees" in the Mode B docs). The
+per-call path without a scope relays the same since `e3e93cc`. 0 known gaps since.
 
-**G4. Inconsistency: underscore placeholders reach Rust in mode B but not in mode A.**
-`RequestPacker::request()` drops route parameters starting with `_`; the mode B server
-passes every path capture (`to_oxidize_request()` gets axum's parameters). A handler that
-reads `req.param("_locale")` works in mode B and returns 500 in mode A (found by
-reading the code while working around it; the handlers read the path instead).
+**G4. Inconsistency (fixed in `4b6780f`): underscore placeholders reached Rust in mode B but not in mode A.**
+`RequestPacker::request()` dropped route parameters starting with `_`; the mode B server
+passed every path capture (`to_oxidize_request()` gets axum's parameters). A handler that
+read `req.param("_locale")` worked in mode B and returned 500 in mode A (found by
+reading the code while working around it; the handlers read the path instead). Fixed:
+mode A passes the Rust route's own `_` placeholders (not Symfony's or Oxidize's `_`
+defaults), as mode B does.
 
-**G5. A deprecation per scope request.** Every php-fpm request scope logs `Since
+**G5. A deprecation per scope request (fixed in `4b6780f`).** Every php-fpm request scope logged `Since
 symfony/http-foundation 7.4: Trying to use "Response::sendHeaders()" after headers have
-already been sent is deprecated and will throw a PHP warning in 8.0` (the scope sends its
-headers early, then Symfony sends the response). On Symfony 8 this becomes a warning per
-native request. Repro: `docker logs sdemo-parity-fpm-1 2>&1 | grep -c sendHeaders`.
+already been sent is deprecated and will throw a PHP warning in 8.0` (the scope sent its
+headers early, then Symfony sent the response). On Symfony 8 this would become a warning per
+native request. Fixed: the scope's response no longer sends its headers a second time.
+Repro: `docker logs sdemo-parity-fpm-1 2>&1 | grep -c sendHeaders` (now 0).
 
 ## Pitfalls (not Oxidize bugs)
 
-- **One process, many threads, SQLite.** Without `mmap_size`, the native SQLite reads in
-  the mode B server did not scale with concurrency: 57 req/s with one connection, 52-67
+- **One process, many threads, SQLite.** In the original session, without `mmap_size`,
+  the native SQLite reads in the mode B server did not scale with concurrency: 57 req/s with one connection, 52-67
   with four or eight, while php-fpm's processes scaled to ~150 (sequential latency was
   equal, ~18 ms). The server used 350 % CPU for those 60 req/s, so this is not a lock
   but each scan of the 30 MB table getting ~3x more expensive when eight run in one
   process through SQLite's page cache and `read()`. `PRAGMA mmap_size` fixed it (more
   than 1,000 req/s). A first benchmark said "native Rust is 3x slower than PHP"; the
   honest comparison gives PHP the same pragma (a 20-line Doctrine middleware,
-  `overlay/src/Doctrine/SqliteMmapMiddleware.php`) and both tables are above.
+  `overlay/src/Doctrine/SqliteMmapMiddleware.php`) and both tables are above. In the
+  refreshed run native reads without the pragma reach 199 req/s (search), above PHP but
+  still 6x below the same reads with it.
 - **Absolute URLs** need the scheme and host: the Rust `Request` has the `Host` header
   but no scheme; the handlers assume `http` (as Symfony does without trusted proxies).
 - **Translations** are a PHP service call from Rust; the handlers cache them per
@@ -396,7 +430,12 @@ native request. Repro: `docker logs sdemo-parity-fpm-1 2>&1 | grep -c sendHeader
 
 ## Effort
 
-Lines of code (without blank lines and comments, without tests):
+This section describes the original porting session (2026-12-04). Since then the G2
+workaround (a PHP class of ~27 lines and ~15 lines of Rust) was removed, and the benchmark lost
+its "no AC" variant.
+
+Lines of code (without blank lines and comments, without tests), as of the original
+session:
 
 | | Lines |
 |---|---:|
@@ -411,7 +450,7 @@ For comparison, the PHP these endpoints use: `BlogController::index()` and `sear
 (~25 lines), `PostRepository::findLatest()`/`findBySearchQuery()` (~50), `Paginator`
 (~100), `index.xml.twig` (25).
 
-Time, wall clock of one agent session (an AI coding agent; a person new to the
+Time, wall clock of the original agent session (an AI coding agent; a person new to the
 code base would need longer, mostly for the reading): reading the guide, the demo and
 the relevant Oxidize code ~10 min; the crate, overlay and Docker setup ~10 min (the
 setup ran through the first time); parity tests and debugging the mode B rendering (G1,

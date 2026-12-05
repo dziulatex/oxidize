@@ -85,26 +85,6 @@ fn trans(ctx: &Ctx, locale: &str, id: &str) -> Result<String, HttpError> {
     Ok(text)
 }
 
-/// Workaround for a mode B gap (see the case study, "Bugs and gaps"): the
-/// php-fpm request scope presets `_controller` and `_route`, so Symfony's router
-/// never matches and the request has no `_route_params` and no `_locale`.
-/// Templates that link to the current route (`path(app.current_route,
-/// app.current_route_parameters)`, the Demo's language selector) then fail, and
-/// Twig renders in the default locale. Before rendering, a small PHP service of
-/// the app (`App\Oxidize\ScopeRouteAttributes`) puts back what the router and
-/// the LocaleListener would have set. In mode A it returns at once (the router
-/// ran as usual): one PHP call.
-#[php_service("App\\Oxidize\\ScopeRouteAttributes")]
-pub trait ScopeRouteAttributes: Send + Sync {
-    fn restore(&self, locale: &str, params: &Value) -> Result<bool, ServiceError>;
-}
-
-fn restore_route_attributes(ctx: &Ctx, req: &Request, params: Value) -> Result<(), HttpError> {
-    let fixer: ScopeRouteAttributesService = ctx.get()?;
-    fixer.restore(&locale(req), &params)?;
-    Ok(())
-}
-
 fn date(s: &str) -> Result<DateTime, HttpError> {
     DateTime::parse(s).ok_or_else(|| HttpError::new(500, format!("bad timestamp {s:?}")))
 }
@@ -373,10 +353,6 @@ fn post_view(p: &PostRow, tags: &[String]) -> Value {
 }
 
 fn blog_page(req: &Request, ctx: &Ctx, page: Option<i64>) -> Result<Response, HttpError> {
-    let route_params = match page {
-        Some(p) => json!({ "page": p.to_string() }),
-        None => json!({}),
-    };
     let page = page.unwrap_or(1);
     let latest = find_latest(&db(ctx), page, req.query("tag"))?;
     let last_page = (latest.total + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -392,7 +368,6 @@ fn blog_page(req: &Request, ctx: &Ctx, page: Option<i64>) -> Result<Response, Ht
         next_page: last_page.min(page + 1),
         has_to_paginate: latest.total > PAGE_SIZE,
     };
-    restore_route_attributes(ctx, req, route_params)?;
     let html = ctx.render(
         "blog/index.html.twig",
         &json!({ "paginator": paginator, "tagName": latest.tag_name }),
@@ -431,7 +406,7 @@ struct AdminPostRow {
 }
 
 #[route("/{_locale}/rust/admin/post/", methods = ["GET"], name = "rust_admin_post_index")]
-fn admin_post_index(req: Request, ctx: &Ctx) -> Result<Response, HttpError> {
+fn admin_post_index(_req: Request, ctx: &Ctx) -> Result<Response, HttpError> {
     let user = ctx
         .current_user()?
         .ok_or_else(|| HttpError::new(401, "Full authentication is required"))?;
@@ -442,7 +417,6 @@ fn admin_post_index(req: Request, ctx: &Ctx) -> Result<Response, HttpError> {
          WHERE u.username = ? ORDER BY p.published_at DESC",
         &[user.identifier.into()],
     )?;
-    restore_route_attributes(ctx, &req, json!({}))?;
     let html = ctx.render("admin/blog/index.html.twig", &json!({ "posts": posts }))?;
     Ok(Response::new(200, html).with_header("content-type", "text/html; charset=UTF-8"))
 }

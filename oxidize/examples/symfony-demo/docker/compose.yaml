@@ -60,20 +60,3 @@ services:
       OXIDIZE_LISTEN: 127.0.0.1:58191
       DEMO_NATIVE_DB: /app/data/${SDEMO_DB:-database.sqlite}
     command: ["/ext/symfony-demo-server"]
-
-  # Benchmark only (--profile bench): what mode B costs once the server can read
-  # the access_control rules. Today it cannot (the bundle answers 404 to
-  # /_oxidize/access-map, see the case study), so it fails closed and every
-  # native request opens a request scope for Symfony's firewall.
-  # OXIDIZE_ACCESS_CONTROL=none skips that: the public routes take no PHP
-  # worker, and the Rust admin page is NOT protected on this port.
-  mode-b-native-public:
-    <<: *app
-    profiles: [bench]
-    depends_on: [fpm]
-    environment:
-      <<: *mode_b
-      OXIDIZE_LISTEN: 127.0.0.1:58192
-      OXIDIZE_ACCESS_CONTROL: none
-      DEMO_NATIVE_DB: /app/data/${SDEMO_DB:-database.sqlite}
-    command: ["/ext/symfony-demo-server"]
