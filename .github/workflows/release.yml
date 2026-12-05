@@ -54,7 +54,10 @@ jobs:
       contents: read
       packages: write
     strategy:
-      fail-fast: true
+      # One push failing must not cancel the others: the first v0.1.0 push lost
+      # seven images to a transient ghcr write_package denial on one of them. The
+      # release job still needs every image, so a failure still blocks the release.
+      fail-fast: false
       matrix:
         target: ['8.2', '8.3', '8.4', 8.2-zts, 8.3-zts, 8.4-zts, 8.2-alpine, 8.3-alpine, 8.4-alpine, 8.2-bookworm, 8.3-bookworm, 8.4-bookworm]
     steps:
