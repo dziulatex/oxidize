@@ -102,6 +102,8 @@ const SERVER_HEADERS: &[&str] = &[
     "x-oxidize-route",
     "x-oxidize-is-granted",
     "x-oxidize-authorize-nonce",
+    // The bundle/server protocol handshake: checked for the server's own value below.
+    "x-oxidize-protocol",
 ];
 
 /// The variable name PHP (php-fpm, then Symfony's ServerBag) sees for a header.
@@ -230,7 +232,7 @@ fuzz_target!(|input: Input| {
             );
         }
         let mut seen: BTreeMap<String, String> = BTreeMap::new();
-        for (name, _) in &sent.headers {
+        for (name, value) in &sent.headers {
             let lower = name.to_ascii_lowercase();
             let php = php_name(&lower);
             if let Some(other) = seen.insert(php.clone(), lower.clone()) {
@@ -244,6 +246,15 @@ fuzz_target!(|input: Input| {
                     SERVER_HEADERS.contains(&lower.as_str()),
                     "client header {name:?} reached PHP as HTTP_{php}"
                 );
+                // A client's x-oxidize-protocol is stripped; only the server's own version
+                // may reach PHP (a client-chosen value would defeat the handshake).
+                if lower == "x-oxidize-protocol" {
+                    assert_eq!(
+                        value,
+                        &oxidize::PROTOCOL_VERSION.to_string(),
+                        "x-oxidize-protocol reached PHP with a client value (request {path:?})"
+                    );
+                }
             }
         }
     }
