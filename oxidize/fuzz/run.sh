@@ -9,6 +9,10 @@ set -eu
 seconds=$1
 shift
 jobs=${FUZZ_JOBS:-1}
+# cargo-fuzz defaults to the target it was itself built for: a prebuilt musl
+# binary (CI installs one) would build the fuzzers for musl, where sanitizers
+# can't link. Always build for the host's own target.
+host=$(rustc +nightly -vV | sed -n 's/^host: //p')
 for t in "$@"; do
   mkdir -p "fuzz/target/corpus/$t" "fuzz/corpus/$t"
   opts="-max_total_time=$seconds -print_final_stats=1"
@@ -16,5 +20,5 @@ for t in "$@"; do
   if [ "$jobs" -gt 1 ]; then opts="$opts -fork=$jobs"; fi
   echo "== $t: ${seconds}s, $jobs job(s)"
   # shellcheck disable=SC2086
-  cargo +nightly fuzz run -O "$t" "fuzz/target/corpus/$t" "fuzz/corpus/$t" -- $opts
+  cargo +nightly fuzz run -O --target "$host" "$t" "fuzz/target/corpus/$t" "fuzz/corpus/$t" -- $opts
 done
