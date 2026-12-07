@@ -88,6 +88,10 @@ jobs:
         with:
           workspaces: oxidize
       - run: cd oxidize && cargo test -p oxidize-core -p oxidize-macros -p oxidize-server
+      # The fuzz crate is outside the workspace (it runs on nightly, weekly): make sure
+      # its targets still compile against today's API.
+      - name: Fuzz targets compile
+        run: cargo check --manifest-path oxidize/fuzz/Cargo.toml --bins
 
   bundle:
     name: Symfony bundle (PHPUnit, PHP ${{ matrix.php }})

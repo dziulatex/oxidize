@@ -190,6 +190,9 @@ fuzz_target!(|input: Input| {
         scope_policy: oxidize::registry::ScopePolicy::Fallback,
         access_control: oxidize_server::access::AccessControl::Auto,
         limits: Default::default(),
+        admin_listen: None,
+        admin_public: false,
+        shutdown_timeout: oxidize_server::DEFAULT_SHUTDOWN_TIMEOUT,
     };
     let mut uri = format!("/{}", input.path.trim_start_matches('/'));
     if let Some(q) = &input.query {
