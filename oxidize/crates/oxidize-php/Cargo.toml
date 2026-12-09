@@ -7,12 +7,12 @@ license.workspace = true
 
 [dependencies]
 oxidize = { package = "oxidize-core", path = "../oxidize", version = "0.1.0" }
-ext-php-rs = "0.16"
+ext-php-rs = "0.17"
 serde_json.workspace = true
 serde.workspace = true
 erased-serde = "0.4"
 
 [dev-dependencies]
 # The tests run PHP in-process (embed SAPI, libphp in the oxidize-dev image).
-ext-php-rs = { version = "0.16", features = ["embed"] }
+ext-php-rs = { version = "0.17", features = ["embed"] }
 proptest = "1"
