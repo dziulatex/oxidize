@@ -535,7 +535,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oxidize-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "erased-serde",
  "inventory",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "oxidize-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "oxidize-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "fastcgi-client",

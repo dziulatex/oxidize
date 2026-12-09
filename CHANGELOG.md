@@ -4,6 +4,32 @@ All notable changes to Oxidize and Weld. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may
 break the API (listed under **Breaking** in each release).
 
+## 0.1.1 — 2026-12-09
+
+### Security
+- serde_json 1.0.157 in every lockfile: 1.0.154 could overflow the stack
+  parsing a JSON value from untrusted input (RUSTSEC-2026-0650; the mode B
+  server parses JSON from requests and from PHP) and skipped JSON validation
+  deserializing a `RawValue` from a map (RUSTSEC-2026-0649).
+
+### Fixed
+- Weekly fuzzing in CI: fuzzers are built for the host target (a prebuilt
+  musl `cargo-fuzz` built them for musl, where sanitizers can't link); the
+  `router` target compiles against the current `Config`; its oracle accepts
+  the server's own `x-oxidize-protocol` header (and only the server's value).
+  CI now checks on every push that the fuzz targets compile.
+- Release workflow: frees runner disk before testing the twelve builder
+  images, one failed image push no longer cancels the others, and a manual
+  dry run (`workflow_dispatch`) tests without publishing. The builder image
+  retries package installation when a mirror fails.
+
+### Documentation
+- Every benchmark re-measured at 0.1.0 on a quiet machine
+  ([docs/oxidize/benchmarks.md](docs/oxidize/benchmarks.md)); the mode B
+  headline is ~27k vs ~1.3k req/s.
+- The Symfony Demo case study re-measured after the five bugs it found were
+  fixed: parity 85/0/0, its G2 workaround removed.
+
 ## 0.1.0 — 2026-12-04
 
 First public release. **Experimental:** tested end to end in CI and locally,

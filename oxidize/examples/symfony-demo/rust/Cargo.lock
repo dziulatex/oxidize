@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "oxidize-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "erased-serde",
  "inventory",
@@ -1086,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "oxidize-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "oxidize-php"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "erased-serde",
  "ext-php-rs",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "oxidize-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "fastcgi-client",

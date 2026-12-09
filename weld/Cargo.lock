@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "blog"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "weld-build",
@@ -925,7 +925,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "messenger-interop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -994,7 +994,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "orm-demo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "tokio",
@@ -2079,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "weld-build"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "proptest",
@@ -2091,14 +2091,14 @@ dependencies = [
 
 [[package]]
 name = "weld-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "weld-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proptest",
  "regex",
@@ -2109,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "weld-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "weld-messenger"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2138,14 +2138,14 @@ dependencies = [
 
 [[package]]
 name = "weld-messenger-bundle"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "weld-build",
 ]
 
 [[package]]
 name = "weld-messenger-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2154,7 +2154,7 @@ dependencies = [
 
 [[package]]
 name = "weld-orm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -2173,14 +2173,14 @@ dependencies = [
 
 [[package]]
 name = "weld-orm-bundle"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "weld-build",
 ]
 
 [[package]]
 name = "weld-orm-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
