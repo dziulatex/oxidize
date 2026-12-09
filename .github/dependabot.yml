@@ -26,7 +26,7 @@ updates:
       - dependency-name: "symfony/*"
         versions: [">=8.0"]
       - dependency-name: "phpunit/phpunit"
-        update-types: ["version-update:semver-major"]
+        versions: [">=12"]
   - package-ecosystem: github-actions
     directories: ["/", "/.github/actions/build-extension"]
     schedule:
