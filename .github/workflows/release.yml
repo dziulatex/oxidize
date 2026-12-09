@@ -80,7 +80,7 @@ jobs:
             echo "flavour=$flavour"
             echo "os=$os"
           } >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
