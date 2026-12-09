@@ -13,7 +13,7 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: composer
-    directories: ["/oxidize/bundle", "/oxidize/examples/demo-app"]
+    directory: "/oxidize/bundle"
     schedule:
       interval: weekly
     groups:
@@ -21,12 +21,27 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     ignore:
-      # The demo app and the bundle's tests target Symfony 7.4 LTS, and PHPUnit
-      # must run on PHP 8.2: no Symfony 8.x or new PHPUnit majors here.
+      # The bundle targets Symfony 7.4 LTS and its tests run on PHP 8.2, where
+      # PHPUnit 12+ does not install.
       - dependency-name: "symfony/*"
         versions: [">=8.0"]
       - dependency-name: "phpunit/phpunit"
         versions: [">=12"]
+  - package-ecosystem: composer
+    directory: "/oxidize/examples/demo-app"
+    schedule:
+      interval: weekly
+    groups:
+      php:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # The demo app targets Symfony 7.4 LTS; its lock is for PHP 8.4 (PHPUnit
+      # 13.x), while composer.json keeps 11.5/12.5 for the PHP 8.2/8.3 matrix.
+      - dependency-name: "symfony/*"
+        versions: [">=8.0"]
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directories: ["/", "/.github/actions/build-extension"]
     schedule:
