@@ -41,7 +41,7 @@ runs:
   steps:
     - name: Restore the cargo cache
       if: inputs.cache == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/oxidize-cache
         key: oxidize-ext-${{ runner.os }}-${{ runner.arch }}-${{ inputs.targets }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.crate), format('{0}/Cargo.toml', inputs.crate)) }}

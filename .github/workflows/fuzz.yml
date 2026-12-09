@@ -21,7 +21,7 @@ jobs:
       matrix:
         target: [request_path, router, scope_frames, fastcgi_records, shared_segment, tree_de, tree_ser]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - uses: taiki-e/install-action@v2
         with:

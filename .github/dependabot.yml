@@ -7,6 +7,11 @@ updates:
     groups:
       rust:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # A new major (e.g. syn 3) changes APIs: upgraded deliberately, not weekly.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: composer
     directories: ["/oxidize/bundle", "/oxidize/examples/demo-app"]
     schedule:
@@ -14,11 +19,26 @@ updates:
     groups:
       php:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # The demo app and the bundle's tests target Symfony 7.4 LTS, and PHPUnit
+      # must run on PHP 8.2: no Symfony 8.x or new PHPUnit majors here.
+      - dependency-name: "symfony/*"
+        versions: [">=8.0"]
+      - dependency-name: "phpunit/phpunit"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
-    directory: "/"
+    directories: ["/", "/.github/actions/build-extension"]
     schedule:
       interval: weekly
   - package-ecosystem: docker
     directory: "/docker"
     schedule:
       interval: weekly
+    ignore:
+      # The dev images follow the PHP versions we test (8.2-8.4, chosen by build
+      # arg) and Ubuntu LTS releases only.
+      - dependency-name: "php"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "ubuntu"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
